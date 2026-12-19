@@ -24,7 +24,10 @@ function Find-Control([string]$pattern, [string]$type = '', [int]$seconds = 15) 
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     $items = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($item in $items) {
-      if ($item.Current.Name -match $pattern -and (!$type -or $item.Current.ControlType.ProgrammaticName -eq "ControlType.$type")) { return $item }
+      if ($item.Current.Name -notmatch $pattern) { continue }
+      if ($type -eq 'Action') {
+        if ($item.GetSupportedPatterns().ProgrammaticName -match 'InvokePattern|TogglePattern|SelectionItemPattern') { return $item }
+      } elseif (!$type -or $item.Current.ControlType.ProgrammaticName -eq "ControlType.$type") { return $item }
     }
     Start-Sleep -Milliseconds 300
   } while ([DateTime]::UtcNow -lt $deadline)
@@ -106,11 +109,11 @@ FINAL,DIRECT
   Invoke-Control '^命令面板'
   Set-Control '搜索命令|命令面板' 'Agent 接入' ComboBox
   Invoke-Control '^Agent 接入' ListItem
-  Invoke-Control '^允许 Agent 访问当前项目' ''
+  Invoke-Control '^允许 Agent 访问当前项目' Action
   $null = Find-Control '运行中 ·'
   node scripts/windows-smoke.cjs
   if ($LASTEXITCODE) { throw 'MCP validation failed' }
-  Invoke-Control '^允许 Agent 访问当前项目' ''
+  Invoke-Control '^允许 Agent 访问当前项目' Action
   Invoke-Control '^关闭$'
   Invoke-Control '^导出$'
   $null = Find-Control '关闭导出对话框'
