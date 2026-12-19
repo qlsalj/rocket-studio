@@ -24,11 +24,12 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { stringify as stringifyYaml } from 'yaml';
-import { compileMihomo } from '@shared/compile/mihomo';
+import { compileMihomo, type MihomoCompileOptions } from '@shared/compile/mihomo';
 import { compileShadowrocket } from '@shared/compile/shadowrocket';
 import { sha256Hex } from '@shared/meta';
 import type { ChecklistItem, CompileTarget, Project } from '@shared/model/types';
 import { showToast } from '@/lib/projectStore';
+import { MihomoBackupOptions, MihomoRuleOptions, useMihomoBackups } from './MihomoExportOptions';
 import { ShadowrocketAuxiliaries } from './ShadowrocketAuxiliaries';
 import { ShadowrocketGuide, ShadowrocketGuideDetails, checklistItemKey } from './ShadowrocketGuide';
 import { CloudflarePublishPanel } from './CloudflarePublishPanel';
@@ -54,6 +55,7 @@ export interface ExportModalProps {
   project: Project;
   secrets: Record<string, string>;
   initialTarget: CompileTarget;
+  ruleSetCache?: MihomoCompileOptions['ruleSetCache'];
   onTargetChange?: (target: CompileTarget) => void;
   sandboxBoardName?: string | null;
 }
@@ -290,6 +292,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   project,
   secrets,
   initialTarget,
+  ruleSetCache,
   onTargetChange,
   sandboxBoardName,
 }) => {
@@ -303,6 +306,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const initialTargetRef = useRef(initialTarget);
   initialTargetRef.current = initialTarget;
   const [useHomeSubscriptions, setUseHomeSubscriptions] = useState<boolean | undefined>(undefined);
+  const [keepRemoteRules, setKeepRemoteRules] = useState(false);
   const [diffExpanded, setDiffExpanded] = useState(false);
   const [exportVersion, setExportVersion] = useState(0);
 
@@ -340,6 +344,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setMethod(null);
     setCloudStatus(null);
     setUseHomeSubscriptions(undefined);
+    setKeepRemoteRules(false);
     setDiffExpanded(false);
     setChecklistChecked(readChecklistState(project.id));
     setVergeStatus(null);
@@ -415,8 +420,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     [open, project, secrets, useHomeSubscriptions],
   );
   const mihomoResult = useMemo(
-    () => (open ? compileMihomo(project, secrets) : null),
-    [open, project, secrets],
+    () => (open ? compileMihomo(project, secrets, { ruleSetCache, keepRemoteRules }) : null),
+    [open, project, secrets, ruleSetCache, keepRemoteRules],
   );
 
   const activeText = tab === 'shadowrocket' ? (srResult?.conf ?? '') : (mihomoResult?.yaml ?? '');
@@ -476,16 +481,41 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       passthroughMihomoText,
   );
 
+  const published = cloudStatus?.published;
+  const hasLink = tab === 'shadowrocket' ? published?.shadowrocketUrl : published?.mihomoUrl;
+  const updated = hasLink && published?.publishedAt ? new Date(published.publishedAt) : null;
+  const linkDetail = updated && Number.isFinite(updated.getTime())
+    ? '上次更新 ' + formatAppTime(updated)
+    : hasLink ? '已发布' : '尚未发布';
+  const activeMethod = method ?? (hasLink ? 'link' : 'file');
+  const localMihomo = tab === 'mihomo' && activeMethod === 'file';
+  const backups = useMihomoBackups(open && localMihomo, project, secrets);
+  useEffect(() => {
+    setMihomoCheckResult(null);
+    setMihomoCheckError(null);
+  }, [mihomoResult?.yaml]);
+
   if (!open) return null;
 
   const lines = page === 'source' && activeText ? activeText.split('\n') : [];
 
   const handleSaveFile = async (target: CompileTarget) => {
-    const text = target === 'shadowrocket' ? (srResult?.conf ?? '') : (mihomoResult?.yaml ?? '');
+    if (backups.blocked) return;
+    const attach = target === 'mihomo' && localMihomo && backups.payloads.size > 0;
     setSaving(true);
     const ext = target === 'shadowrocket' ? 'conf' : 'yaml';
-    const defaultName = `${project.name || 'rocket-studio'}.${ext}`;
+    const defaultName = `${project.name || 'rocket-studio'}${attach ? '-含备用节点' : ''}.${ext}`;
     try {
+      // Never feed backup credentials to MCP, the clipboard, Cloudflare, or the preview history.
+      let text = target === 'shadowrocket' ? (srResult?.conf ?? '') : (mihomoResult?.yaml ?? '');
+      if (attach) {
+        try {
+          text = compileMihomo(project, secrets, { ruleSetCache, keepRemoteRules, providerBackups: backups.payloads }).yaml;
+        } catch {
+          showToast({ message: '无法写入备用节点。请确认订阅和链路所用的落地节点仍然可用。', variant: 'error' });
+          return;
+        }
+      }
       const path = await pickSavePath({
         defaultName,
         filterName: target === 'shadowrocket' ? 'Shadowrocket Config' : 'Mihomo YAML',
@@ -493,7 +523,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       });
       if (!path) return;
       await writeTextFile({ path, text });
-      saveExportRecord(project.id, target, text);
+      if (!attach) saveExportRecord(project.id, target, text);
       setExportVersion((v) => v + 1);
       showToast({ message: `已保存到 ${path}`, variant: 'success' });
     } catch (err) {
@@ -644,13 +674,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   };
 
-  const published = cloudStatus?.published;
-  const hasLink = tab === 'shadowrocket' ? published?.shadowrocketUrl : published?.mihomoUrl;
-  const updated = hasLink && published?.publishedAt ? new Date(published.publishedAt) : null;
-  const linkDetail = updated && Number.isFinite(updated.getTime())
-    ? '上次更新 ' + formatAppTime(updated)
-    : hasLink ? '已发布' : '尚未发布';
-  const activeMethod = method ?? (hasLink ? 'link' : 'file');
   const heading = {
     options: '导出配置', advanced: '高级选项', source: '配置原文', passthrough: '原样保留', publish: '订阅链接',
   }[page];
@@ -734,6 +757,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 useHomeSubscriptions={useHomeSubscriptions ?? srResult.homePools.some(pool => pool.merged)}
                 onUseHomeSubscriptions={setUseHomeSubscriptions} />}
               {tab === 'shadowrocket' && srResult && <ShadowrocketGuide data={srResult} />}
+              {tab === 'mihomo' && mihomoResult && <>
+                {localMihomo && <MihomoBackupOptions
+                  subscriptions={project.subscriptions.filter(s => mihomoResult.providerSubscriptionIds.includes(s.id))}
+                  backups={backups} saving={saving} />}
+                <MihomoRuleOptions snapshots={mihomoResult.ruleSnapshots} keepRemote={keepRemoteRules}
+                  onChange={setKeepRemoteRules} />
+              </>}
               {containsSubUrls && (
                 <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
                   <ShieldAlert size={14} className="shrink-0 text-[var(--warning)]" />
@@ -756,6 +786,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
           {page === 'advanced' && (
             <div className="space-y-3">
+              {backups.payloads.size > 0 && <p className="text-xs text-[var(--warning)]">
+                备用节点只随「导出含备用节点的文件」保存。原文、复制、检查和一键导入均不包含备用节点。
+              </p>}
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => setPage('source')} className={quietButton}>
                   <FileCode2 size={14} />查看配置原文
@@ -974,6 +1007,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     )}
                     检查 Mihomo 配置
                   </button>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    只检查配置能否加载。通过后，订阅仍可能因限时开放或访问权限不足而无法更新。
+                  </p>
 
                   {mihomoCheckResult && (
                     <div
@@ -1315,9 +1351,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </button>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={onClose} className={quietButton}>取消</button>
-                <button type="button" disabled={saving} className={primaryButton}
+                <button type="button" disabled={saving || backups.blocked} className={primaryButton}
                   onClick={() => activeMethod === 'file' ? void handleSaveFile(tab) : setPage('publish')}>
-                  {saving && <Loader2 size={14} className="animate-spin" />}导出
+                  {saving && <Loader2 size={14} className="animate-spin" />}{backups.payloads.size ? '导出含备用节点的文件' : '导出'}
                 </button>
               </div>
             </>
