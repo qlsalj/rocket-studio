@@ -28,7 +28,7 @@ const assets = {
 
 function singleFile(dir, suffix) {
   const matches = readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter(f => f.isFile() && f.name.endsWith(suffix));
+    .filter(f => f.isFile() && /^Rocket[ .]Studio[-_]/.test(f.name) && f.name.endsWith(suffix));
   assert.equal(matches.length, 1, 'Expected one ' + suffix + ' in ' + dir);
   return join(matches[0].parentPath, matches[0].name);
 }
@@ -37,7 +37,8 @@ function collect(os) {
   const dir = os === 'macos' ? 'src-tauri/target/universal-apple-darwin/release/bundle' : 'src-tauri/target/release/bundle';
   mkdirSync('packages');
   for (const [suffix, platforms] of Object.entries(assets[os])) {
-    const src = singleFile(dir, suffix);
+    // Tauri also stores the Linux packaging tools as AppImages under bundle/.
+    const src = platforms.length ? singleFile(dir, suffix + '.sig').slice(0, -4) : singleFile(dir, suffix);
     const dest = join('packages', basename(src).replaceAll(' ', '.'));
     copyFileSync(src, dest);
     if (platforms.length) copyFileSync(src + '.sig', dest + '.sig');

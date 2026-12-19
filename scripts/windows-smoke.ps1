@@ -32,7 +32,6 @@ function Find-Control([string]$pattern, [string]$type = '', [int]$seconds = 15) 
     Start-Sleep -Milliseconds 300
   } while ([DateTime]::UtcNow -lt $deadline)
   Write-Host "Controls found $($items.Count)"
-  $items | Select-Object -First 50 | ForEach-Object { Write-Host $_.Current.ControlType.ProgrammaticName $_.Current.Name }
   throw "Control missing: $pattern ($type)"
 }
 function Invoke-Control([string]$pattern, [string]$type = 'Button') {

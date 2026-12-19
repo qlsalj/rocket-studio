@@ -1577,14 +1577,10 @@ JSON 的结构：
 
 ## 15. 打包与发布
 
-- `.github/workflows/desktop.yml`：
-  - 用 `tauri-apps/tauri-action`。
-  - 构建矩阵：
-    - `macos-latest`：universal-apple-darwin
-    - `windows-latest`
-    - `ubuntu-22.04`：需要先安装 `libwebkit2gtk-4.1-dev` 等依赖
-  - 推送 `v*` 标签时创建草稿 Release。
-- 先不签名。README 写明各平台首次打开的放行方法：macOS 右键打开；Windows 的 SmartScreen 点“仍要运行”。
+- `.github/workflows/desktop.yml` 在基础检查通过后，使用 Tauri CLI 并行构建 macOS 通用版、Windows x64 和 Linux x86_64。各平台单独上传安装包和更新签名。
+- `.github/workflows/windows-smoke.yml` 在 Windows 虚拟机上静默安装本次构建的 EXE，使用系统辅助功能接口操作真实窗口。独立运行该工作流会复测已发布的 v0.1.3 基准包。测试只用离线示例，并保留分流、拓扑和导出窗口截图七天。
+- Windows 测试通过后，汇总任务校验所有更新包的签名及签名中包含的版本号，统一生成 `latest.json` 和 `SHA256SUMS`。只有推送匹配版本号的 `v*` 标签才会使用正式密钥、创建草稿 Release 并回读比对文件。手动运行与打包流程变更的 PR 使用临时密钥演练。
+- macOS 使用临时签名并检查两种架构，尚未做 Apple 公证。Windows 安装程序尚无 Authenticode 签名。
 - 应用标识 `com.rocketstudio.app`，产品名 Rocket Studio。
 - `package.json` 的脚本：
   - `dev`：`tauri dev`
