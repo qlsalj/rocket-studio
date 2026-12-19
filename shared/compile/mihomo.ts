@@ -25,9 +25,19 @@ import {
 } from './names';
 import { projectUsesBuiltin } from '../model/ops';
 import { expandPresetMihomo } from './presets';
-import { ruleSetFileExtension } from './rulesets';
+import { inspectMihomoRuleText, ruleSetFileExtension } from './rulesets';
+
+export interface MihomoCompileOptions {
+  /** Only the cached response to the exact exported URL can replace a remote list. */
+  ruleSetCache?: Record<string, { text?: string; error?: string } | undefined>;
+  keepRemoteRules?: boolean;
+  /** Supplied only to an explicitly requested local save, never persisted in project metadata. */
+  providerBackups?: ReadonlyMap<string, Record<string, unknown>[]>;
+}
 
 export interface CompileMihomoResult {
+  ruleSnapshots: { name: string; omitted: number; retained: number }[];
+  providerSubscriptionIds: string[];
   yaml: string;
   warnings: CompileIssue[];
 }
@@ -272,7 +282,10 @@ function buildManualProxyMap(doc: Document, proxyObj: Record<string, unknown>): 
 export function compileMihomo(
   project: Project,
   secrets: Record<string, string>,
+  options: MihomoCompileOptions = {},
 ): CompileMihomoResult {
+  const ruleSnapshots: CompileMihomoResult['ruleSnapshots'] = [];
+  const providerSubscriptionIds = new Set<string>();
   const warnings: CompileIssue[] = [];
   const doc = new Document();
   const root = new YAMLMap();
@@ -568,6 +581,19 @@ export function compileMihomo(
     return name;
   };
 
+  const addProvider = (name: string, sub: Subscription, provider: YAMLMap, landing?: string) => {
+    const backup = options.providerBackups?.get(sub.id);
+    if (backup) {
+      // The provider still updates via HTTP. On a first start without a
+      // successful download, Mihomo can initialize from this local payload.
+      const nodes = landing === undefined ? backup : backup.filter(n => n.name === landing);
+      if (!nodes.length) throw new Error('备用节点中缺少链路使用的落地，请先核对订阅。');
+      provider.set(plainScalar('payload'), toYamlNode(doc, nodes));
+    }
+    providerSubscriptionIds.add(sub.id);
+    proxyProvidersMap.set(plainScalar(name), provider);
+  };
+
   // 4a. Regular subscription providers in project.subscriptions order
   const emittedSubProviderNames: string[] = [];
   for (const sub of project.subscriptions) {
@@ -587,8 +613,8 @@ export function compileMihomo(
       continue;
     }
     emittedSubProviderNames.push(sub.name);
-    proxyProvidersMap.set(
-      plainScalar(sub.name),
+    addProvider(
+      sub.name, sub,
       buildSubscriptionProviderMap(sub, url.trim(), project.settings.defaultHealthCheck),
     );
   }
@@ -621,13 +647,14 @@ export function compileMihomo(
     if (!viaName) continue;
 
     const providerName = allocProviderName(chainLandingProviderName(chain.name));
-    proxyProvidersMap.set(
-      plainScalar(providerName),
-      buildChainLandingProviderMap(chain, sub, url.trim(), providerNodeName(sub, chain.landing.nodeName), viaName),
-    );
+    const landing = providerNodeName(sub, chain.landing.nodeName);
+    addProvider(providerName, sub, buildChainLandingProviderMap(chain, sub, url.trim(), landing, viaName), landing);
     chainLandingProviderNameById.set(chain.id, providerName);
   }
 
+  for (const id of options.providerBackups?.keys() ?? []) {
+    if (!providerSubscriptionIds.has(id)) throw new Error('所选订阅已不在导出范围内，请重新选择。');
+  }
   if (proxyProvidersMap.items.length > 0) {
     root.set(plainScalar('proxy-providers'), proxyProvidersMap);
   }
@@ -945,49 +972,52 @@ export function compileMihomo(
       providerName = `${entry.name} (${i})`;
     }
 
-    if (entry.mihomo && entry.mihomo.url.trim()) {
-      const spec = entry.mihomo;
-      const ext = ruleSetFileExtension(spec.format);
-      const rpMap = new YAMLMap();
-      rpMap.set(plainScalar('type'), plainScalar('http'));
-      rpMap.set(plainScalar('behavior'), plainScalar(spec.behavior));
-      rpMap.set(plainScalar('format'), plainScalar(spec.format));
-      rpMap.set(plainScalar('url'), quotedScalar(applyRuleSetPin(spec.url, pinRef)));
-      rpMap.set(plainScalar('path'), quotedScalar(`./rules/${entry.id}.${ext}`));
-      rpMap.set(plainScalar('interval'), 86400);
-      ruleProvidersMap.set(plainScalar(providerName), rpMap);
-      usedRuleProviderNames.add(providerName);
-      emittedRuleProviderNameById.set(entry.id, providerName);
-      return providerName;
+    const explicit = entry.mihomo?.url.trim() ? entry.mihomo : undefined;
+    const source = explicit?.url ?? entry.shadowrocketUrl;
+    const ref = { kind: 'ruleset' as const, id: entry.id };
+    if (!source?.trim()) {
+      warnings.push({ severity: 'error', code: 'RULESET_NO_TARGET_URL',
+        message: `规则集「${entry.name}」没有可用的规则链接。`, ref });
+      return null;
     }
-
-    if (entry.shadowrocketUrl && entry.shadowrocketUrl.trim()) {
-      warnings.push({
-        severity: 'warning',
-        code: 'RULESET_FALLBACK_TEXT',
-        message: `规则集「${entry.name}」缺少 Mihomo 链接，已使用小火箭的 .list 文件。Mihomo 可能无法识别其中的 USER-AGENT 等规则。`,
-        ref: { kind: 'ruleset', id: entry.id },
-      });
-      const rpMap = new YAMLMap();
-      rpMap.set(plainScalar('type'), plainScalar('http'));
+    const url = applyRuleSetPin(source, pinRef);
+    const behavior = explicit?.behavior ?? 'classical';
+    const format = explicit?.format ?? 'text';
+    const cached = options.ruleSetCache?.[url];
+    const check = inspectMihomoRuleText({ url, behavior, format }, cached?.error ? undefined : cached?.text);
+    const rpMap = new YAMLMap();
+    if (check.status === 'inline') {
+      ruleSnapshots.push({ name: providerName, omitted: check.removedCount, retained: check.payload.length });
+    }
+    if (check.status === 'inline' && !options.keepRemoteRules) {
+      rpMap.set(plainScalar('type'), plainScalar('inline'));
       rpMap.set(plainScalar('behavior'), plainScalar('classical'));
-      rpMap.set(plainScalar('format'), plainScalar('text'));
-      rpMap.set(plainScalar('url'), quotedScalar(applyRuleSetPin(entry.shadowrocketUrl, pinRef)));
-      rpMap.set(plainScalar('path'), quotedScalar(`./rules/${entry.id}.list`));
+      rpMap.set(plainScalar('payload'), seqOfQuoted(check.payload));
+      warnings.push({ severity: 'warning', code: 'RULESET_COMPATIBLE_SNAPSHOT',
+        message: `「${providerName}」已写入 ${check.payload.length} 条可用规则，跳过 ${check.removedCount} 条不支持的规则。这份名单需重新导出才能更新。`, ref });
+    } else {
+      if (check.status === 'empty') {
+        warnings.push({ severity: 'error', code: 'RULESET_NO_COMPATIBLE_RULES',
+          message: `「${providerName}」没有可用的规则。已保留原链接，请换用兼容的名单。`, ref });
+      } else if (check.status === 'unknown' || check.status === 'inline') {
+        const detail = check.status === 'unknown' ? `另有 ${check.unknownCount} 条无法确认。` : '';
+        warnings.push({ severity: 'warning', code: 'RULESET_UNSUPPORTED_REMOTE',
+          message: `「${providerName}」保留远程更新。${check.removedCount ? `Mihomo 会忽略 ${check.removedCount} 条不支持的规则。` : ''}${detail}`, ref });
+      } else if (check.status === 'unverified' && (!explicit || /\.list(?:[?#]|$)/i.test(url))) {
+        warnings.push({ severity: 'warning', code: 'RULESET_FALLBACK_TEXT',
+          message: `「${providerName}」尚无可供检查的规则内容，已保留原链接。请下载规则集后再导出。`, ref });
+      }
+      rpMap.set(plainScalar('type'), plainScalar('http'));
+      rpMap.set(plainScalar('behavior'), plainScalar(behavior));
+      rpMap.set(plainScalar('format'), plainScalar(format));
+      rpMap.set(plainScalar('url'), quotedScalar(url));
+      rpMap.set(plainScalar('path'), quotedScalar(`./rules/${entry.id}.${ruleSetFileExtension(format)}`));
       rpMap.set(plainScalar('interval'), 86400);
-      ruleProvidersMap.set(plainScalar(providerName), rpMap);
-      usedRuleProviderNames.add(providerName);
-      emittedRuleProviderNameById.set(entry.id, providerName);
-      return providerName;
     }
-
-    warnings.push({
-      severity: 'error',
-      code: 'RULESET_NO_TARGET_URL',
-      message: `规则集「${entry.name}」没有可用的 Mihomo 或 Shadowrocket URL`,
-      ref: { kind: 'ruleset', id: entry.id },
-    });
-    return null;
+    ruleProvidersMap.set(plainScalar(providerName), rpMap);
+    usedRuleProviderNames.add(providerName);
+    emittedRuleProviderNameById.set(entry.id, providerName);
+    return providerName;
   };
 
   for (const route of project.routes) {
@@ -1092,5 +1122,5 @@ export function compileMihomo(
   }
 
   const yaml = meta.line ? `${meta.line}\n${bodyYaml}` : bodyYaml;
-  return { yaml, warnings };
+  return { yaml, warnings, ruleSnapshots, providerSubscriptionIds: [...providerSubscriptionIds] };
 }

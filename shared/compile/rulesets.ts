@@ -62,3 +62,5 @@ export function ruleSetFileExtension(format: MihomoRuleSetSpec['format']): strin
       return 'list';
   }
 }
+
+export { inspectMihomoRuleText, type MihomoRuleTextInspection } from './mihomoRuleText';
