@@ -8,9 +8,11 @@ if ($setup.ExitCode) { throw "Setup failed ($($setup.ExitCode))" }
 $exe = Get-Item "$target/rocket-studio.exe"
 Write-Host "Installed Rocket Studio $($exe.VersionInfo.ProductVersion)"
 $env:NODE_PATH = "$env:RUNNER_TEMP/driver/node_modules"
-$env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP/rocket-profile"
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=19295'
-$app = Start-Process $exe.FullName -PassThru
+$launch = [System.Diagnostics.ProcessStartInfo]::new($exe.FullName)
+$launch.UseShellExecute = $false
+$launch.Environment['WEBVIEW2_USER_DATA_FOLDER'] = "$env:RUNNER_TEMP/rocket-profile"
+$launch.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=19295 --disable-gpu'
+$app = [System.Diagnostics.Process]::Start($launch)
 try {
   Start-Sleep -Seconds 4
   $app.Refresh()
@@ -20,9 +22,11 @@ try {
   $views = @(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue)
   Write-Host "WebView2 processes: $($views.Count)"
   Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
-    Where-Object { $_.ParentProcessId -eq $app.Id } |
-    ForEach-Object { Write-Host "Debug port requested: $($_.CommandLine.Contains('remote-debugging-port=19295'))" }
-  if (!$views.Count) {
+    ForEach-Object {
+      $flags = [regex]::Matches($_.CommandLine, '--[a-z-]+(=([0-9]+|renderer|crashpad-handler|gpu-process|utility))?').Value
+      Write-Host "PID $($_.ProcessId) parent $($_.ParentProcessId) $flags"
+    }
+  if (!(Get-NetTCPConnection -LocalPort 19295 -ErrorAction SilentlyContinue)) {
     Add-Type -AssemblyName UIAutomationClient
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     $window.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) |
