@@ -12,7 +12,7 @@
 
 </div>
 
-Rocket Studio 是一款桌面应用，以拓扑图的形式呈现「订阅 → 线路 → 分流」之间的关系，帮助用户编写、检查和维护代理分流配置。同一份项目可同时导出为 Shadowrocket（`.conf`）与 Clash / Mihomo（`.yaml`）配置，也可导入现有配置继续编辑。应用内置 MCP 服务器，支持由 Claude、Codex 等 AI 助手直接修改配置，所有改动均可在画布上实时查看与撤销。
+Rocket Studio 是一款桌面应用，以拓扑图的形式呈现「订阅 → 线路 → 分流」之间的关系，帮助用户编写、检查和维护代理分流配置。同一份项目可同时导出为 Shadowrocket（`.conf`）与 Clash / Mihomo（`.yaml`）配置，也可导入现有配置继续编辑。应用内置 MCP 服务器，支持由 Claude、Codex 等 Agent 直接修改配置，所有改动均可在画布上实时查看与撤销。
 
 ![拓扑图](docs/images/topology.jpg)
 
@@ -29,12 +29,12 @@ Rocket Studio 是一款桌面应用，以拓扑图的形式呈现「订阅 → �
 - **例外分流**：可从规则集中选取部分条目，单独指定出口，生成位于原分流之前的例外。
 - **链式代理**：在拓扑图上为落地节点指定前置线路；对 Shadowrocket 无法写入配置文件的「代理通过」设置，导出时生成操作清单。
 - **双端导出与发布**：导出为本地文件，或发布到用户自己的 Cloudflare Workers，获得固定的订阅链接。
-- **AI 助手（MCP）**：AI 助手可读取、解释并修改当前项目；每组改动附带目的说明，可整组撤销。
+- **Agent 接入（MCP）**：Agent 可读取、解释并修改当前项目；每组改动附带目的说明，可整组撤销。
 
 <table>
 <tr>
 <td width="50%"><img src="docs/images/route-test.jpg" alt="分流测试"><p align="center">分流测试</p></td>
-<td width="50%"><img src="docs/images/agent-intent.jpg" alt="AI 助手改动"><p align="center">AI 助手改动与意图说明</p></td>
+<td width="50%"><img src="docs/images/agent-intent.jpg" alt="Agent 改动"><p align="center">Agent 改动与意图说明</p></td>
 </tr>
 </table>
 
@@ -89,16 +89,16 @@ Rocket Studio 是一款桌面应用，以拓扑图的形式呈现「订阅 → �
 
 ---
 
-## AI 助手（MCP）
+## Agent 接入（MCP）
 
-Rocket Studio 内置 MCP 服务器。启用后，AI 助手可以执行如下操作：
+Rocket Studio 内置 MCP 服务器。启用后，Agent 可以执行如下操作：
 
 - 调整分流出口，例如「Netflix 改走日本线路」；
 - 添加规则集与例外，例如「添加该规则集走代理，其中 twimg.com 走香港」；
 - 解释匹配结果，例如「x.com 为什么走直连」；
 - 构建线路与故障转移，例如「AI 服务优先走美国落地，不可用时回退台湾」。
 
-**启用方式**：通过 ⌘K（Linux / Windows 为 Ctrl+K）打开「AI 助手」，开启「允许 AI 助手访问当前项目」（默认关闭）。面板中提供各客户端的配置示例：
+**启用方式**：通过 ⌘K（Linux / Windows 为 Ctrl+K）打开「Agent 接入」，开启「允许 Agent 访问当前项目」（默认关闭）。面板中提供各客户端的配置示例：
 
 ```bash
 # Claude Code
@@ -114,9 +114,9 @@ args = ["mcp"]
 
 支持 Streamable HTTP 的客户端可直接连接 `http://127.0.0.1:47830/mcp`，并在请求头中携带面板显示的令牌。
 
-**改动呈现**：AI 助手修改的是当前打开的项目，画布会实时更新并高亮相关卡片。每组改动在拓扑图顶部以意图卡展示其目的与具体步骤，支持定位与整组撤销；改动目的同时记录为对应分流和线路的说明，导出时写入注释。
+**改动呈现**：Agent 修改的是当前打开的项目，画布会实时更新并高亮相关卡片。每组改动在拓扑图顶部以意图卡展示其目的与具体步骤，支持定位与整组撤销；改动目的同时记录为对应分流和线路的说明，导出时写入注释。
 
-**访问范围**：AI 助手仅能操作当前打开的项目；订阅链接、节点服务器、端口与密码不会提供给 AI 助手。
+**访问范围**：Agent 仅能操作当前打开的项目；订阅链接、节点服务器、端口与密码不会提供给 Agent。
 
 ---
 
