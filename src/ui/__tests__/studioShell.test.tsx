@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyProject } from '@shared/model/defaults';
 import { addPolicy } from '@shared/model/ops';
 import { PolicyMembersSection } from '../policy/PolicyMembersSection';
+import { AgentAccessModal } from '../AgentAccessModal';
 import { TopBar } from '../TopBar';
 import { LineRoutes } from '../LineRoutes';
 
@@ -30,7 +31,15 @@ describe('compact workspace', () => {
     expect(html).toContain(`title="命令面板 (${key})">${key}</button>`);
     if (platform !== 'MacIntel') expect(html).not.toContain('⌘');
     expect(html.includes('草稿中')).toBe(isDraft);
-    expect(html).not.toMatch(/撤销|重做|个提醒|小火箭|Shadowrocket|Mihomo|添加卡片|图层|AI 助手|首选路径/);
+    expect(html).not.toMatch(/撤销|重做|个提醒|小火箭|Shadowrocket|Mihomo|添加卡片|图层|Agent 接入|首选路径/);
+  });
+
+  it('labels the Agent access panel and switch consistently for screen readers', () => {
+    const html = renderToStaticMarkup(<AgentAccessModal open onClose={noop} />);
+    expect(html).toContain('aria-label="Agent 接入"');
+    expect(html).toContain('>Agent 接入</h2>');
+    expect(html).toContain('>允许 Agent 访问当前项目</span>');
+    expect(html).toContain('role="switch" aria-label="允许 Agent 访问当前项目"');
   });
 
   it('keeps names and status on separate lines without losing reorder actions', () => {

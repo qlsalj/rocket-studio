@@ -454,7 +454,7 @@ export function useMcpHost(deps: McpHostDeps): AgentChanges {
     if (agentAccessWanted()) {
       mcpSetEnabled(true).catch((err) =>
         showToast({
-          message: `无法启动 AI 助手连接：${toTauriCommandError(err).message}`,
+          message: `无法启动 Agent 接入服务：${toTauriCommandError(err).message}`,
           variant: 'error',
         }),
       );

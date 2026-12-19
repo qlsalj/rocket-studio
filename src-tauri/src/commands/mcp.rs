@@ -610,7 +610,7 @@ async fn handle(
                     .header(header::CACHE_CONTROL, "no-store")
                     .body(Body::empty())
                     .unwrap(),
-                Ok(Err(_)) => json_body(StatusCode::OK, rpc_error(&rpc_id, "AI 助手连接已关闭")),
+                Ok(Err(_)) => json_body(StatusCode::OK, rpc_error(&rpc_id, "Agent 接入已关闭")),
                 Err(_) => json_body(
                     StatusCode::OK,
                     rpc_error(
@@ -698,7 +698,7 @@ pub async fn mcp_set_enabled(
             Ok(l) => l,
             Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
                 .await
-                .map_err(|e| AppError::new("BIND_ERROR", format!("无法在本机启动 AI 助手连接服务。{e}")))?,
+                .map_err(|e| AppError::new("BIND_ERROR", format!("无法在本机启动 Agent 接入服务。{e}")))?,
         };
     let port = listener
         .local_addr()
@@ -771,7 +771,7 @@ pub fn mcp_set_tools_version(state: State<'_, McpState>, version: String) {
 // stdio bridge: `rocket-studio mcp`
 // ---------------------------------------------------------------------------------------------
 
-const NOT_RUNNING: &str = "请打开 Rocket Studio，点右上角「AI 助手」，开启「允许 AI 助手访问当前项目」后重试。";
+const NOT_RUNNING: &str = "请打开 Rocket Studio，在 ⌘K（Windows / Linux 为 Ctrl+K）中打开『Agent 接入』，开启『允许 Agent 访问当前项目』后重试。";
 
 fn bridge_error(id: &serde_json::Value, message: &str) -> String {
     serde_json::json!({
@@ -1442,6 +1442,20 @@ mod tests {
             assert!(pending.lock().unwrap().contains_key(&42));
         }
         assert!(!pending.lock().unwrap().contains_key(&42));
+    }
+
+    #[tokio::test]
+    async fn bridge_points_to_agent_access_when_studio_is_offline() {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let request = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let reply = forward_with_config(&client, None, request).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(parsed["id"], 1);
+        assert_eq!(parsed["error"]["code"], -32000);
+        assert_eq!(
+            parsed["error"]["message"],
+            "请打开 Rocket Studio，在 ⌘K（Windows / Linux 为 Ctrl+K）中打开『Agent 接入』，开启『允许 Agent 访问当前项目』后重试。"
+        );
     }
 
     #[tokio::test]

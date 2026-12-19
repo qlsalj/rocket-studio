@@ -14,6 +14,13 @@ export interface StudioCommand {
   action: () => void;
 }
 
+export const agentAccessCommand = {
+  id: 'assistant',
+  label: 'Agent 接入',
+  group: '常用',
+  keywords: 'aizs MCP 设置 mcp settings assistant 助手 agent 接入 jieru',
+} as const;
+
 const key = (projectId: string) => 'rocket.commands.recent.' + projectId;
 const latest = (ids: string[]) => [...new Set(ids)].slice(0, 3);
 

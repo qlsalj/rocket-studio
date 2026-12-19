@@ -8,6 +8,7 @@ import {
   RefreshCw, Search, Spline, Stethoscope, Waypoints,
 } from 'lucide-react';
 import { DEFAULT_INFO_EXCLUDE_KEYWORDS } from '@shared/shadowrocket-spec';
+import { agentAccessCommand } from './ui/commandModel';
 import { CommandPalette, DiscardDraftDialog, type StudioCommand } from './ui/CommandPalette';
 import { LineRoutes, DefaultLineDialog } from './ui/LineRoutes';
 import { NoteEditor, type NoteTarget } from './ui/Notes';
@@ -1470,8 +1471,7 @@ const RocketStudioApp: React.FC = () => {
     { id: 'default', label: '更改默认线路', icon: Waypoints, group: '常用',
       keywords: 'ggmrxl 默认出口 批量更换线路 批量替换 配置默认线路引用 change default line batch replace',
       action: () => setDefaultOpen(true) },
-    { id: 'assistant', label: 'AI 助手', icon: Bot, group: '常用', keywords: 'aizs MCP 设置 mcp settings agent assistant',
-      action: () => setAgentOpen(true) },
+    { ...agentAccessCommand, icon: Bot, action: () => setAgentOpen(true) },
     ...newLineCommands,
     { id: 'library', label: '管理订阅和规则集', icon: Library, group: '线路与订阅',
       keywords: 'gldyhgzj 规则集库 订阅管理 manage subscription ruleset library', action: () => {

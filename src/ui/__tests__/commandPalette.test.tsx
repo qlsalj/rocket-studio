@@ -2,14 +2,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Plus } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandPalette, type StudioCommand } from '../CommandPalette';
-import { commandSections, recentCommandIds, rememberCommand } from '../commandModel';
+import { agentAccessCommand, commandSections, recentCommandIds, rememberCommand } from '../commandModel';
 
 const noop = () => {};
 const commands: StudioCommand[] = [
   { id: 'route', label: '添加分流', icon: Plus, group: '常用', shortcut: '⌘N', keywords: 'tjfl add route', action: noop },
   { id: 'sub', label: '添加订阅', group: '常用', keywords: 'tjdy add subscription', action: noop },
   { id: 'default', label: '更改默认线路', group: '常用', action: noop },
-  { id: 'assistant', label: 'AI 助手', group: '常用', keywords: 'mcp agent', action: noop },
+  { ...agentAccessCommand, action: noop },
   { id: 'front', label: '香港前置', group: '线路与订阅', action: noop },
   { id: 'layout', label: '自动排版', group: '视图', detail: '拓扑', action: noop },
   { id: 'issues', label: '诊断', group: '工具', detail: '高级', action: noop },
@@ -33,9 +33,16 @@ describe('command palette', () => {
     expect(ids('ROUTE add')).toEqual(['route']);
     expect(ids('自动')).toEqual(['layout']);
     expect(ids('MCP')).toEqual(['assistant']);
-    expect(ids('AI 助手')).toEqual(['assistant']);
+    expect(ids('Agent 接入')).toEqual(['assistant']);
     expect(ids('does not exist')).toEqual([]);
   });
+
+  it.each(['agent', '助手', 'mcp', '接入', 'jieru', 'aizs', 'settings', 'assistant'])(
+    'finds Agent 接入 when searching for %s', query => {
+      const { sections } = commandSections(commands, query, '常用', [], false);
+      expect(sections.flatMap(section => section.items.map(item => item.label))).toEqual(['Agent 接入']);
+    },
+  );
 
   it('limits large categories while keeping all commands reachable through expansion or search', () => {
     const items = Array.from({ length: 8 }, (_, i) =>

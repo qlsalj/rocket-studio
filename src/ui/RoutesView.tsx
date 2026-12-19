@@ -2043,7 +2043,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
           }}
           className="absolute bottom-4 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--accent)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] text-[var(--text-primary)] shadow-xs hover:bg-[var(--accent-soft)]"
         >
-          AI 助手修改了「{agentAway.name}」{agentAway.more > 0 ? ` 等 ${agentAway.more + 1} 条` : ''}，不在当前视野
+          Agent 修改了『{agentAway.name}』{agentAway.more > 0 ? ` 等 ${agentAway.more + 1} 条` : ''}，不在当前视野
           <span className="text-[var(--accent)]">定位</span>
         </button>
       )}
