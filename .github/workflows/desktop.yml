@@ -7,15 +7,35 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Verify (TS + Rust + Mihomo Golden Check)
     runs-on: ubuntu-22.04
+    outputs:
+      rehearsal: ${{ steps.paths.outputs.rehearsal }}
     env:
       MIHOMO_VERSION: v1.19.35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Rehearse releases on packaging changes
+        if: github.event_name == 'pull_request'
+        id: paths
+        run: |
+          if git diff --name-only HEAD^ HEAD | grep -E '^([.]github/workflows/(desktop|windows-smoke)[.]yml|scripts/(desktop-release|release-updater)[.]mjs|scripts/verify-update/)'; then
+            echo 'rehearsal=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -127,107 +147,123 @@ jobs:
           /tmp/mihomo -t -d "$MIHOMO_TMP_DIR" -f "$MIHOMO_TMP_DIR/config.yaml"
 
   build-desktop:
-    name: Build Desktop (${{ matrix.platform }})
     needs: verify
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    permissions:
-      contents: write
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || needs.verify.outputs.rehearsal == 'true'
     strategy:
       fail-fast: false
-      # Each tag build merges its platforms into the same draft latest.json.
-      max-parallel: ${{ startsWith(github.ref, 'refs/tags/v') && 1 || 3 }}
       matrix:
         include:
-          - platform: macos-latest
-            args: "--target universal-apple-darwin"
-          - platform: windows-latest
-            args: ""
-          - platform: ubuntu-22.04
-            args: "--bundles deb,appimage,rpm"
+          - os: macos
+            platform: macos-latest
+            args: --target universal-apple-darwin
+          - os: windows
+            platform: windows-latest
+            args: --bundles nsis,msi
+          - os: linux
+            platform: ubuntu-22.04
+            args: --bundles deb,appimage,rpm
     runs-on: ${{ matrix.platform }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
+          targets: ${{ matrix.os == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - name: Install Linux Tauri system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libgtk-3-dev \
-            libssl-dev \
-            pkg-config
-
-      - name: Cache Cargo artifacts
-        uses: swatinem/rust-cache@v2
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev libssl-dev pkg-config
+      - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: Configure signed updates for tagged releases
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          ROCKET_UPDATER_PUBLIC_KEY: ${{ vars.ROCKET_UPDATER_PUBLIC_KEY }}
-          SIGNING_READY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+      - run: npm ci
+      - name: Build and sign platform packages
         shell: bash
+        env:
+          ROCKET_UPDATER_PUBLIC_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && vars.ROCKET_UPDATER_PUBLIC_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
-          test "$SIGNING_READY" = true || { echo "Missing updater signing credentials"; exit 1; }
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="temporary-build"
+            npm run tauri -- signer generate --ci -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" -w "$RUNNER_TEMP/test.key" >/dev/null
+            export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/test.key")"
+            export ROCKET_UPDATER_PUBLIC_KEY="$(cat "$RUNNER_TEMP/test.key.pub")"
+          fi
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" && test -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" || exit 1
           node scripts/release-updater.mjs configure
-
-      - name: Build Tauri app (draft release on v* tag)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          npm run build -- ${{ matrix.args }}
+      - name: Verify universal app signature
+        if: runner.os == 'macOS'
+        run: |
+          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/Rocket Studio.app"
+          lipo "$app/Contents/MacOS/rocket-studio" -verify_arch x86_64 arm64
+          codesign --verify --all-architectures --deep --strict "$app"
+      - run: node scripts/desktop-release.mjs collect ${{ matrix.os }}
+      - uses: actions/upload-artifact@v7
         with:
-          includeUpdaterJson: true
-          tagName: ${{ github.ref_name }}
-          releaseName: "Rocket Studio ${{ github.ref_name }}"
-          releaseBody: "Rocket Studio desktop builds with signed in-app updates. See README for first-launch instructions on macOS and Windows."
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+          name: desktop-${{ matrix.os }}
+          path: packages/
+          if-no-files-found: error
+          retention-days: 3
 
-      - name: Build Tauri app (workflow_dispatch artifact)
-        if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: ${{ matrix.args }}
-
-  verify-update-feed:
-    name: Check signed update manifest in draft
+  windows-smoke:
     needs: build-desktop
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-22.04
-    permissions:
-      # GitHub only exposes draft releases to accounts with push access.
-      contents: write
+    uses: ./.github/workflows/windows-smoke.yml
+    with:
+      artifact: desktop-windows
+
+  assemble:
+    needs: [build-desktop, windows-smoke]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check platform entries and version metadata
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: incoming
+      - name: Verify signed packages and build one update manifest
+        env:
+          ROCKET_UPDATER_PUBLIC_KEY: ${{ vars.ROCKET_UPDATER_PUBLIC_KEY }}
+        run: |
+          cargo build --locked --manifest-path scripts/verify-update/Cargo.toml
+          node scripts/desktop-release.mjs assemble
+          node scripts/release-updater.mjs check release/latest.json
+          (cd release && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-release
+          path: release/
+          retention-days: 3
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: assemble
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified-release
+          path: release
+      - name: Create draft and check uploaded assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release download "$GITHUB_REF_NAME" --pattern latest.json --output "$RUNNER_TEMP/latest.json"
-          node scripts/release-updater.mjs check "$RUNNER_TEMP/latest.json"
+          (cd release && sha256sum -c SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Rocket Studio $GITHUB_REF_NAME" --generate-notes release/*
+          gh release download "$GITHUB_REF_NAME" --dir downloaded
+          diff -qr release downloaded
