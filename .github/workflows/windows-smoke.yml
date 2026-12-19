@@ -1,0 +1,50 @@
+name: Windows desktop smoke
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/windows-smoke.yml', 'scripts/windows-smoke.*']
+  workflow_call:
+    inputs:
+      artifact:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: inputs.artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact }}
+          path: packages
+      - name: Test the published v0.1.3 installer when run standalone
+        if: "!inputs.artifact"
+        run: |
+          New-Item -ItemType Directory packages
+          curl.exe --retry 3 -fsSL https://github.com/qlsalj/rocket-studio/releases/download/v0.1.3/Rocket.Studio_0.1.3_x64-setup.exe -o packages/rocket-setup.exe
+          if ((Get-FileHash packages/rocket-setup.exe).Hash -ne '5d5ff69674be3686d378941ce39c0582669a6764cd87bfe8c3f2bd452da4e1d2') { throw 'Installer mismatch' }
+      - name: Prepare WebView2 driver and pinned Mihomo
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          if ($LASTEXITCODE) { throw 'Driver setup failed' }
+          curl.exe --retry 3 -fsSL https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-compatible-v1.19.35.zip -o core.zip
+          if ((Get-FileHash core.zip).Hash -ne 'ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a') { throw 'Core mismatch' }
+          Expand-Archive core.zip core
+      - name: Install, launch, import, test routes and validate export
+        run: ./scripts/windows-smoke.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-smoke
+          path: smoke-shots/*.png
+          retention-days: 7
