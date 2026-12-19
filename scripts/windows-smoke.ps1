@@ -12,9 +12,13 @@ $launch = [System.Diagnostics.ProcessStartInfo]::new($exe.FullName)
 $launch.UseShellExecute = $false
 $launch.Environment['WEBVIEW2_USER_DATA_FOLDER'] = "$env:RUNNER_TEMP/rocket-profile"
 $launch.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=19295 --disable-gpu'
+# Scope WebView2 automation to this process name on the ephemeral runner.
+$key = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+New-Item $key -Force | Out-Null
+New-ItemProperty -Path $key -Name $exe.Name -PropertyType String -Value '--remote-debugging-port=19295 --disable-gpu' | Out-Null
 $app = [System.Diagnostics.Process]::Start($launch)
 try {
-  Start-Sleep -Seconds 4
+  Start-Sleep -Seconds 10
   $app.Refresh()
   if ($app.HasExited) { throw "Rocket Studio exited with code $($app.ExitCode)" }
   Write-Host "App responding: $($app.Responding), main window: $($app.MainWindowHandle)"
@@ -29,7 +33,7 @@ try {
   if (!(Get-NetTCPConnection -LocalPort 19295 -ErrorAction SilentlyContinue)) {
     Add-Type -AssemblyName UIAutomationClient
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-    $window.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) |
+    $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 18 |
       ForEach-Object { Write-Host $_.Current.Name }
   }
   node scripts/windows-smoke.cjs
@@ -38,5 +42,6 @@ try {
   & $core.FullName -t -d "$env:RUNNER_TEMP" -f "$env:RUNNER_TEMP/smoke.yaml"
   if ($LASTEXITCODE) { throw 'Invalid Mihomo export' }
 } finally {
+  Remove-ItemProperty -Path $key -Name $exe.Name
   if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
 }
