@@ -68,7 +68,7 @@ export function clientReloadHint(client: Pick<McpClientInfo, 'id' | 'reloadHint'
 
 const quote = (path: string) => (/[\s"]/.test(path) ? JSON.stringify(path) : path);
 
-/** 「MCP 设置」: one-click MCP setup for Antigravity, Claude, Codex, Cursor, and HTTP (DESIGN §19). */
+/** 「Agent 接入」: one-click MCP setup for Antigravity, Claude, Codex, Cursor, and HTTP (DESIGN §19). */
 export const AgentAccessModal: React.FC<AgentAccessModalProps> = ({ open, onClose }) => {
   const [status, setStatus] = useState<McpStatus | null>(null);
   const [clients, setClients] = useState<McpClientInfo[]>([]);
@@ -134,7 +134,7 @@ export const AgentAccessModal: React.FC<AgentAccessModalProps> = ({ open, onClos
     setBusy(true);
     try {
       setStatus(await mcpSetEnabled(enabled, resetToken));
-      if (resetToken) showToast({ message: '令牌已重置。请为通过 HTTP 连接的助手更新令牌。', variant: 'info' });
+      if (resetToken) showToast({ message: '令牌已重置。请为通过 HTTP 连接的 Agent 更新令牌。', variant: 'info' });
     } catch (err) {
       showToast({ message: `操作失败：${toTauriCommandError(err).message}`, variant: 'error' });
     } finally {
@@ -279,13 +279,13 @@ export const AgentAccessModal: React.FC<AgentAccessModalProps> = ({ open, onClos
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="MCP 设置"
+        aria-label="Agent 接入"
         onClick={(e) => e.stopPropagation()}
         className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl"
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-5 py-3">
           <Bot className="h-4 w-4 text-[var(--accent)]" />
-          <h2 className="flex-1 text-sm font-semibold text-[var(--text-primary)]">MCP 设置</h2>
+          <h2 className="flex-1 text-sm font-semibold text-[var(--text-primary)]">Agent 接入</h2>
           <button
             type="button"
             onClick={onClose}
@@ -298,13 +298,13 @@ export const AgentAccessModal: React.FC<AgentAccessModalProps> = ({ open, onClos
 
         <div className="space-y-4 overflow-y-auto px-5 py-4 text-xs text-[var(--text-muted)]">
           <p className="leading-relaxed">
-            连接后，Claude、Codex 等助手可以读取和修改当前项目。你可以让助手检查某个域名走哪条线路，或把 Netflix 改到日本节点。
-            修改时会显示提示，可以撤销。仅接受本机带令牌的连接，订阅链接和节点密码不会直接提供给助手。
+            连接后，Claude、Codex 等 Agent 可以读取和修改当前项目。你可以让 Agent 检查某个域名走哪条线路，或把 Netflix 改到日本节点。
+            修改时会显示提示，可以撤销。仅接受本机带令牌的连接，订阅链接和节点密码不会直接提供给 Agent。
           </p>
 
           <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] px-3 py-2.5">
             <span className="min-w-0">
-              <span className="block text-xs font-semibold text-[var(--text-primary)]">允许 AI 助手访问当前项目</span>
+              <span className="block text-xs font-semibold text-[var(--text-primary)]">允许 Agent 访问当前项目</span>
               <span className="mt-0.5 block truncate text-[11px]">
                 {status?.enabled ? `运行中 · ${url}` : '未开启，连接下方客户端时会自动开启'}
               </span>
@@ -312,7 +312,7 @@ export const AgentAccessModal: React.FC<AgentAccessModalProps> = ({ open, onClos
             <input
               type="checkbox"
               role="switch"
-              aria-label="允许 AI 助手访问当前项目"
+              aria-label="允许 Agent 访问当前项目"
               checked={!!status?.enabled}
               disabled={busy || !status}
               onChange={(e) => void apply(e.target.checked)}
