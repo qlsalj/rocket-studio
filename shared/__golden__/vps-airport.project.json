@@ -1,0 +1,284 @@
+{
+  "schemaVersion": 1,
+  "id": "proj-vps-airport",
+  "name": "VPS 落地 + 机场前置",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:00:00.000Z",
+  "subscriptions": [
+    {
+      "id": "sub-vps",
+      "name": "我的 VPS",
+      "kind": "landing",
+      "urlSecretRef": "sec-vps",
+      "updateIntervalHours": 24,
+      "shadowrocketMode": "app",
+      "cache": {
+        "fetchedAt": "2026-01-01T00:00:00.000Z",
+        "nodes": [
+          {
+            "name": "TW VPS",
+            "type": "vless",
+            "server": "tw-01.node.example.net",
+            "port": 443,
+            "region": "TW"
+          },
+          {
+            "name": "美西 VPS",
+            "type": "vless",
+            "server": "usw-01.node.example.net",
+            "port": 443,
+            "region": "US"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sub-a",
+      "name": "机场A",
+      "kind": "airport",
+      "urlSecretRef": "sec-a",
+      "updateIntervalHours": 24,
+      "shadowrocketMode": "policy-path",
+      "cache": {
+        "fetchedAt": "2026-01-01T00:00:00.000Z",
+        "nodes": [
+          {
+            "name": "香港 IPLC 专线 01",
+            "type": "ss",
+            "server": "hk01.node.example.net",
+            "port": 8388,
+            "region": "HK"
+          },
+          {
+            "name": "日本 IEPL 专线 02",
+            "type": "ss",
+            "server": "jp02.node.example.net",
+            "port": 8388,
+            "region": "JP"
+          },
+          {
+            "name": "美国 专线 03",
+            "type": "ss",
+            "server": "us03.node.example.net",
+            "port": 8388,
+            "region": "US"
+          },
+          {
+            "name": "香港 普通 04",
+            "type": "ss",
+            "server": "hk04.node.example.net",
+            "port": 8388,
+            "region": "HK"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sub-b",
+      "name": "机场B",
+      "kind": "airport",
+      "urlSecretRef": "sec-b",
+      "updateIntervalHours": 24,
+      "shadowrocketMode": "policy-path",
+      "cache": {
+        "fetchedAt": "2026-01-01T00:00:00.000Z",
+        "nodes": [
+          {
+            "name": "US 专线 A1",
+            "type": "trojan",
+            "server": "us01.node.example.net",
+            "port": 443,
+            "region": "US"
+          },
+          {
+            "name": "US 普通 A2",
+            "type": "trojan",
+            "server": "us02.node.example.net",
+            "port": 443,
+            "region": "US"
+          }
+        ]
+      }
+    }
+  ],
+  "manualNodes": [],
+  "policies": [
+    {
+      "id": "pol-tw-front",
+      "name": "TW 前置",
+      "type": "fallback",
+      "members": [
+        {
+          "kind": "filter",
+          "filter": {
+            "subscriptionIds": ["sub-a"],
+            "keywordGroups": [
+              ["港", "HK", "日本", "JP"],
+              ["专线"]
+            ],
+            "excludeKeywords": []
+          }
+        }
+      ],
+      "healthCheck": {
+        "url": "http://www.gstatic.com/generate_204",
+        "intervalSec": 300,
+        "timeoutMs": 5000,
+        "toleranceMs": 50,
+        "lazy": true
+      },
+      "role": "front"
+    },
+    {
+      "id": "pol-usw-front",
+      "name": "美西 前置",
+      "type": "fallback",
+      "members": [
+        {
+          "kind": "filter",
+          "filter": {
+            "subscriptionIds": ["sub-a", "sub-b"],
+            "keywordGroups": [
+              ["美国", "US"],
+              ["专线"]
+            ],
+            "excludeKeywords": []
+          }
+        }
+      ],
+      "healthCheck": {
+        "url": "http://www.gstatic.com/generate_204",
+        "intervalSec": 300,
+        "timeoutMs": 5000,
+        "toleranceMs": 50,
+        "lazy": true
+      },
+      "role": "front"
+    }
+  ],
+  "chains": [
+    {
+      "id": "chain-tw",
+      "name": "TW 出口",
+      "landing": {
+        "kind": "sub",
+        "subscriptionId": "sub-vps",
+        "nodeName": "TW VPS"
+      },
+      "via": {
+        "kind": "policy",
+        "policyId": "pol-tw-front"
+      }
+    },
+    {
+      "id": "chain-usw",
+      "name": "美西 出口",
+      "landing": {
+        "kind": "sub",
+        "subscriptionId": "sub-vps",
+        "nodeName": "美西 VPS"
+      },
+      "via": {
+        "kind": "policy",
+        "policyId": "pol-usw-front"
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "route-lan",
+      "name": "局域网",
+      "matches": [
+        {
+          "kind": "preset",
+          "preset": "lan"
+        }
+      ],
+      "target": {
+        "kind": "builtin",
+        "name": "DIRECT"
+      },
+      "enabled": true
+    },
+    {
+      "id": "route-ai",
+      "name": "AI 服务",
+      "matches": [
+        {
+          "kind": "ruleset",
+          "ruleSetId": "bm7-openai"
+        },
+        {
+          "kind": "ruleset",
+          "ruleSetId": "bm7-claude"
+        }
+      ],
+      "target": {
+        "kind": "chain",
+        "chainId": "chain-usw"
+      },
+      "enabled": true
+    },
+    {
+      "id": "route-cn",
+      "name": "国内",
+      "matches": [
+        {
+          "kind": "preset",
+          "preset": "cn"
+        }
+      ],
+      "target": {
+        "kind": "builtin",
+        "name": "DIRECT"
+      },
+      "enabled": true
+    }
+  ],
+  "final": {
+    "kind": "chain",
+    "chainId": "chain-tw"
+  },
+  "settings": {
+    "ruleSets": [
+      {
+        "id": "bm7-openai",
+        "name": "OpenAI",
+        "category": "AI",
+        "shadowrocketUrl": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Shadowrocket/OpenAI/OpenAI.list",
+        "mihomo": {
+          "url": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/OpenAI/OpenAI.yaml",
+          "behavior": "classical",
+          "format": "yaml"
+        }
+      },
+      {
+        "id": "bm7-claude",
+        "name": "Claude",
+        "category": "AI",
+        "shadowrocketUrl": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Shadowrocket/Claude/Claude.list",
+        "mihomo": {
+          "url": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Claude/Claude.yaml",
+          "behavior": "classical",
+          "format": "yaml"
+        }
+      }
+    ],
+    "defaultHealthCheck": {
+      "url": "http://www.gstatic.com/generate_204",
+      "intervalSec": 300,
+      "timeoutMs": 5000,
+      "toleranceMs": 50,
+      "lazy": true
+    },
+    "ipv6": false,
+    "shadowrocket": {
+      "generalOverrides": {}
+    },
+    "mihomo": {
+      "base": "strict-default",
+      "overrides": {}
+    }
+  },
+  "passthrough": {}
+}

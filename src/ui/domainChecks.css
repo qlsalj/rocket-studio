@@ -1,0 +1,61 @@
+.domain-results {
+  overflow: auto;
+  max-height: 46vh;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.domain-results table { width: 100%; table-layout: fixed; text-align: left; }
+.domain-results :is(th, td) { padding: 9px 10px; overflow-wrap: anywhere; line-height: 1.55; }
+.domain-results thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  box-shadow: inset 0 -1px var(--border-subtle);
+}
+.domain-results thead th:first-child { padding-left: 40px; }
+.domain-results tbody tr { cursor: pointer; border-top: 1px solid var(--border-subtle); }
+.domain-results tbody tr:nth-child(even) { background: color-mix(in srgb, var(--bg-subtle) 40%, transparent); }
+.domain-results tbody tr:is(:hover, :focus-within) { background: var(--accent-soft); }
+.domain-category {
+  display: inline-block;
+  background: color-mix(in srgb, var(--tag) 13%, transparent);
+  color: color-mix(in srgb, var(--tag) 66%, var(--text-primary));
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 12px;
+}
+.domain-path { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@media (max-width: 800px) {
+  .domain-results :is(th, td) { padding: 6px 4px; }
+  .domain-category { padding: 2px 4px; }
+}
+.traffic-tooltip {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(80vw, 680px);
+  padding: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  color: var(--text-primary);
+  font: 500 12px/1.5 system-ui, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+}
+.traffic-tooltip div { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.traffic-tooltip svg { flex: none; color: var(--text-muted); }
+.traffic-tooltip span {
+  border-radius: 16px;
+  padding: 4px 10px;
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}

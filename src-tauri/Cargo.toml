@@ -1,0 +1,46 @@
+[package]
+name = "rocket-studio"
+version = "0.1.2"
+description = "Rocket Studio desktop application"
+authors = ["Rocket Studio"]
+license = "MIT"
+repository = "https://github.com/qlsalj/rocket-studio"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "rocket_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-updater = "2.14.1"
+semver = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks", "json", "gzip", "deflate", "brotli", "charset"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml_edit = "0.25"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+hickory-resolver = "0.25"
+axum = "0.8"
+rand = "0.8"
+base64 = "0.22"
+thiserror = "2"
+if-addrs = "0.13"
+url = "2"
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+futures-core = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+ring = "0.17"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }

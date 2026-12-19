@@ -1,0 +1,88 @@
+@layer components {
+  .policy-inspector {
+    accent-color: var(--accent);
+    overflow-wrap: anywhere;
+  }
+  .policy-section {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 12px;
+  }
+  .policy-section > * + * {
+    margin-top: 8px;
+  }
+  .policy-box,
+  .policy-input {
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    padding: 10px;
+    min-width: 0;
+  }
+  .policy-input {
+    border-radius: 6px;
+    padding: 6px 8px;
+    width: 100%;
+    color: var(--text-primary);
+    font-weight: normal;
+  }
+  .policy-input:focus {
+    outline: 1px solid var(--accent);
+  }
+  .policy-tag,
+  .policy-btn,
+  .policy-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    padding: 5px;
+    border-radius: 5px;
+    color: var(--text-muted);
+  }
+  .policy-tag {
+    padding: 2px 5px;
+    background: var(--bg-subtle);
+  }
+  .policy-inspector button:enabled {
+    cursor: pointer;
+  }
+  .policy-btn:disabled {
+    opacity: 0.3;
+  }
+  .policy-btn:enabled:hover {
+    background: var(--bg-subtle);
+  }
+  .policy-action {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 500;
+    padding-inline: 8px;
+  }
+  .policy-action:hover {
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .policy-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .policy-option:hover {
+    background: var(--bg-subtle);
+  }
+  .policy-option:has(:disabled) {
+    cursor: not-allowed;
+    color: var(--text-muted);
+  }
+}
+
+.policy-options h4 {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.policy-options section:has(> h4:only-child),
+.policy-options:has(section > h4 + *) > p {
+  display: none;
+}

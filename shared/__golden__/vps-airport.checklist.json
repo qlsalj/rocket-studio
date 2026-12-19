@@ -1,0 +1,7 @@
+[
+  { "kind": "add-subscription", "subscriptionName": "我的 VPS" },
+  { "kind": "add-subscription", "subscriptionName": "机场A" },
+  { "kind": "add-subscription", "subscriptionName": "机场B" },
+  { "kind": "proxy-via", "landingNodeName": "TW VPS", "viaName": "TW 前置" },
+  { "kind": "proxy-via", "landingNodeName": "美西 VPS", "viaName": "美西 前置" }
+]

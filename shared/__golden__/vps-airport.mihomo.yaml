@@ -1,0 +1,112 @@
+# rocket-studio-meta: v1 1VdbaxtHFP4rZl4rWWvJulhvrltqNeRC5KRQE8zs7Eg79e7OMjsrRRWGPvQOaRv6UGgMoZS8lV7egkHNn6mk_Ix-M7uWVo7BdpsLgcW7e_ZcvvnON2fkMRmQ9kaJuNIb7dLEJ23Ca1t1Wmt5W4xVmzVWqzPa8GqNXm1zo-E0nYZXbzVqnDdr9VZ9s1qlW2yj3mj2qq2NqsfcFiUlEiv5CWeatMckYT4P6V2uEiEjW0p4KGI8yoM4KVOhYqk0giIacny5e6u79vyHyfT4z7V31mbHJ1Nc3zyYT36HC1Ocau5tIzOpOtVG2dnAtec4bXutO47zMdzS2LuMW5K6CVMi1kCWkPb-OIMGs0G2RDT7-uH858_XAAy2QxEZp4BGnoj6ppgKuhzA9G3eM9Gc5dEZik6kuRrQYFemCkWqm6jrU08OlWSHXF-XnilB45gclQoADIun5S0H28vaS8rOqW0Cr1I5loFgo3JMtb-KwD2L4N1LIjCB_xnBvRIJaZTS4AY-mqbAYB2EfcvxwVLWw3JPyaignL2P1hZK0aPYmHo0CFzKDmEJeehChTZJvoyeCAAQ3_IHI9eCJjqe8c7bARyHfDSUyvtAyRQNbu_vk9nTPxC9ew1_Zj89mR3_hocPb8F3n_zz9Mf5yTNyD3H8PgtSj1_Lwu2ijsxCfU4D7e_4HPhQGlQCk6913K5UhsPhej_RVAu2zmRY6fOIK1B6UHU2UUTkzIJ70q45DhYsQi5TfR3p69A3DDJARMR4ZipBsp-OSFurlB-ViMJXw4BlcNF3w2uavEDs_O_vnj959grJtXsRwjmXZFSfPprA50737WMWYJhPRXG-2HfId1W4X51Mv_8VptPBAtg5kaDmzLDqnBlT2Co3FpnMmAKMgaCFHNkeM5PZPtgEK5voaKGBDB5U8GL_Xw7GPNuVcC5FafsLcejiPLDvZcBaYp7-9dn08eP55KFRJ9U4hVbUGSuecCPx_MFOdNsuTVXfGBaubgoBi0Lq9zq339_ZM-B5RN2Awynr_QoaKpYR2x2cZA-m3_5yPhiVBjka89Tl2q7bDZtlGaOEsBv0Ql8WUOyF89dgm2oOUHO3Ecs2X7AOViT10WT65ReXZRSR_49QBPdERLF5L1wIthPCUReJ-8A1PqWnoJICoYvSN_G-3TEJMQL6UmEfo1tGy4WD6s5ifiQYIIpigAjtp26acMUgSh5pO0rcANMQ1Chxv1kRMjkwGA6yLVEJaYLJUjGmSreQvJJByG_rgUgMiaHwZShXh9dLKr4T4HfemaojGgao6nKfDoTEsCZQU5IIBvLRBKmQGEbrthwVBdUtCEX27P3NEZpByG-vjdDVqlcjFEL3eI-mgd59gyeXiAcN0sapnvDVdhkkWbHg5oArJexPszGEUKDVpYnpfwK-mC7nywEsuRKBkBg8aB_DpY__NozpXw
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+unified-delay: true
+tcp-concurrent: true
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: "198.18.0.1/16"
+  fake-ip-filter:
+    - "*.lan"
+    - "+.local"
+  default-nameserver:
+    - "223.5.5.5"
+    - "119.29.29.29"
+  nameserver:
+    - "https://223.5.5.5/dns-query"
+    - "https://doh.pub/dns-query"
+proxy-providers:
+  机场A:
+    type: http
+    url: "https://a.example.com/sub?token=AAA"
+    path: "./providers/sub-a.yaml"
+    interval: 86400
+    health-check:
+      enable: true
+      url: "http://www.gstatic.com/generate_204"
+      interval: 300
+  机场B:
+    type: http
+    url: "https://b.example.com/sub?token=BBB"
+    path: "./providers/sub-b.yaml"
+    interval: 86400
+    health-check:
+      enable: true
+      url: "http://www.gstatic.com/generate_204"
+      interval: 300
+  TW 出口 · 落地:
+    type: http
+    url: "https://vps.example.com/sub?token=VVV"
+    path: "./providers/chain-tw.yaml"
+    interval: 86400
+    filter: "^TW VPS$"
+    override:
+      dialer-proxy: "TW 前置"
+  美西 出口 · 落地:
+    type: http
+    url: "https://vps.example.com/sub?token=VVV"
+    path: "./providers/chain-usw.yaml"
+    interval: 86400
+    filter: "^美西 VPS$"
+    override:
+      dialer-proxy: "美西 前置"
+proxy-groups:
+  - name: "TW 前置"
+    type: fallback
+    url: "http://www.gstatic.com/generate_204"
+    interval: 300
+    timeout: 5000
+    lazy: true
+    use:
+      - "机场A"
+    filter: "(?i)(?:(?:港|(?:^|[^A-Za-z])HK(?:[^A-Za-z]|$)|日本|(?:^|[^A-Za-z])JP(?:[^A-Za-z]|$)).*(?:专线)|(?:专线).*(?:港|(?:^|[^A-Za-z])HK(?:[^A-Za-z]|$)|日本|(?:^|[^A-Za-z])JP(?:[^A-Za-z]|$))|专线HK(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])HK专线|专线JP(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])JP专线)"
+  - name: "美西 前置"
+    type: fallback
+    url: "http://www.gstatic.com/generate_204"
+    interval: 300
+    timeout: 5000
+    lazy: true
+    use:
+      - "机场A"
+      - "机场B"
+    filter: "(?i)(?:(?:美国|(?:^|[^A-Za-z])US(?:[^A-Za-z]|$)).*(?:专线)|(?:专线).*(?:美国|(?:^|[^A-Za-z])US(?:[^A-Za-z]|$))|专线US(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])US专线)"
+  - name: "TW 出口"
+    type: select
+    use:
+      - "TW 出口 · 落地"
+  - name: "美西 出口"
+    type: select
+    use:
+      - "美西 出口 · 落地"
+rule-providers:
+  OpenAI:
+    type: http
+    behavior: classical
+    format: yaml
+    url: "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/OpenAI/OpenAI.yaml"
+    path: "./rules/bm7-openai.yaml"
+    interval: 86400
+  Claude:
+    type: http
+    behavior: classical
+    format: yaml
+    url: "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Claude/Claude.yaml"
+    path: "./rules/bm7-claude.yaml"
+    interval: 86400
+rules:
+  - "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"
+  - "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve"
+  - "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"
+  - "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve"
+  - "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve"
+  - "IP-CIDR6,fe80::/10,DIRECT,no-resolve"
+  - "RULE-SET,OpenAI,美西 出口"
+  - "RULE-SET,Claude,美西 出口"
+  - "GEOSITE,CN,DIRECT"
+  - "GEOIP,CN,DIRECT,no-resolve"
+  - "MATCH,TW 出口"

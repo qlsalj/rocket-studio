@@ -1,0 +1,338 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "./ui/studio.css";
+@import "@xyflow/react/dist/style.css";
+@import './ui/policy/policy.css';
+
+/* Flag emoji from a bundled font, so every flag shows the same everywhere: macOS set to some
+   regions draws 🇹🇼 as an empty box, and Windows draws no flags at all. Only the flag code points
+   use it (unicode-range); everything else keeps the usual fonts. */
+@font-face {
+  font-family: 'Twemoji Country Flags';
+  unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E0063, U+E0065, U+E0067, U+E006C, U+E006E, U+E0073-E0074,
+    U+E0077, U+E007F;
+  src: url('./assets/fonts/TwemojiCountryFlags.woff2') format('woff2');
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+    --font-sans: 'Twemoji Country Flags', 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+      'Hiragino Sans GB', sans-serif;
+    --font-mono: 'Twemoji Country Flags', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+      monospace;
+
+    /* Neutral greys; the accent is reserved for primary actions and selection.
+       Status colours (danger/warning/success) are only for actual status. */
+    --bg-card: #fff;
+    --text-weak: #71737b;
+    --line-teal: #087863;
+    --line-purple: #6650b6;
+    --accent-ink: #fff;
+    --bg-app: #f7f7f8;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f1f1f3;
+    --border-subtle: #e6e6e9;
+    --text-primary: #1c1c1f;
+    --text-muted: #6e6e76;
+    --accent: #2f6fde;
+    --accent-soft: rgba(47, 111, 222, 0.08);
+    --danger: #d93636;
+    --warning: #c27a12;
+    --success: #2f8a4c;
+    --canvas-dot: rgba(110, 110, 118, 0.2);
+    --scrollbar-thumb: rgba(110, 110, 118, 0.22);
+    --scrollbar-thumb-hover: rgba(110, 110, 118, 0.4);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg-app: #0f1012;
+      --bg-surface: #16171a;
+      --bg-card: #1d1f23;
+      --bg-subtle: #24262b;
+      --border-subtle: #2c2f35;
+      --text-primary: #ececee;
+      --text-muted: #a6a8ad;
+      --text-weak: #8d9096;
+      --accent: #7aa5ff;
+      --accent-ink: #0f1012;
+      --accent-soft: rgb(122 165 255 / 12%);
+      --line-purple: #b0a4ff;
+      --line-teal: #5cc9ad;
+      --danger: #f08a8a;
+      --warning: #e9b765;
+      --success: #5cc9ad;
+      --canvas-dot: rgba(150, 150, 158, 0.14);
+      --scrollbar-thumb: rgba(150, 150, 158, 0.18);
+      --scrollbar-thumb-hover: rgba(150, 150, 158, 0.32);
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body { font-size: 13px; }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Dotted workbench canvas grid */
+.canvas-grid {
+  background-color: var(--bg-app);
+  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* React Flow theme integration */
+.react-flow {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+}
+
+.react-flow__controls {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.react-flow__controls-button {
+  background-color: var(--bg-surface);
+  border-bottom-color: var(--border-subtle);
+  color: var(--text-primary);
+  fill: currentColor;
+}
+
+.react-flow__controls-button:hover {
+  background-color: var(--bg-subtle);
+}
+
+/* Custom slim scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* Animated dashed routing edge */
+@keyframes flowDash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.edge-flow {
+  stroke-dasharray: 5 5;
+  animation: flowDash 1.4s linear infinite;
+}
+
+@keyframes subtlePulse {
+  0%, 100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.pulse-dot {
+  animation: subtlePulse 2.2s ease-in-out infinite;
+}
+
+/* Agent edits on the topology canvas (DESIGN §19.4): flash what changed, fade cards in and out */
+@keyframes agentRing {
+  0% {
+    opacity: 0;
+    box-shadow: 0 0 0 0 var(--accent);
+  }
+  15% {
+    opacity: 1;
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+  100% {
+    opacity: 0;
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+
+.agent-ring {
+  position: absolute;
+  inset: -1px;
+  border-radius: 0.75rem;
+  pointer-events: none;
+  animation: agentRing 1.8s ease-out forwards;
+}
+
+@keyframes agentChipFlash {
+  0%,
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.agent-chip-flash {
+  position: absolute;
+  inset: -1px;
+  border-radius: 0.375rem;
+  border: 1.5px solid var(--accent);
+  background: var(--accent-soft);
+  pointer-events: none;
+  animation: agentChipFlash 2.2s ease-out forwards;
+}
+
+@keyframes agentCardIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.agent-card-in {
+  animation: agentCardIn 0.45s ease-out;
+}
+
+@keyframes agentCardOut {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.agent-card-out {
+  animation: agentCardOut 0.6s ease-in forwards;
+}
+
+/* A steady outline stays readable while edits arrive, even over a hover path. */
+.topology-overview {
+  --edit-color: #b45309;
+  --edit-ink: white;
+}
+@media (prefers-color-scheme: dark) {
+  .topology-overview {
+    --edit-color: #ffca73;
+    --edit-ink: #382100;
+  }
+}
+@keyframes agentHighlight {
+  0%, 80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.topology-overview .agent-ring,
+.topology-overview .agent-chip-flash {
+  animation: agentHighlight 5s ease-out forwards;
+  z-index: 1;
+}
+.topology-overview .agent-ring {
+  border-radius: inherit;
+  outline: 3px solid var(--edit-color);
+}
+.agent-label {
+  position: absolute;
+  top: -12px;
+  left: 12px;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--edit-color);
+  color: var(--edit-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+}
+.topology-overview .agent-chip-flash {
+  border: 2px solid var(--edit-color);
+  background: color-mix(in srgb, var(--edit-color) 12%, transparent);
+}
+/* Highlight the halo, preserving user-selected path colors and dash patterns. */
+.react-flow__edge.agent-edge-in .topology-line .topology-halo {
+  stroke: var(--edit-color) !important;
+  opacity: 0.32;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-card-in,
+  .agent-card-out {
+    animation-duration: 0.01s;
+  }
+  .agent-ring {
+    box-shadow: 0 0 0 2px var(--accent);
+    animation: agentChipFlash 1.8s ease-out forwards;
+  }
+  .topology-overview .agent-ring,
+  .topology-overview .agent-chip-flash {
+    animation: none;
+  }
+}
+
+/* A continuous hit area and halo keep even dashed wires easy to trace when zoomed out. */
+.topology-line .react-flow__edge-interaction {
+  pointer-events: stroke;
+  vector-effect: non-scaling-stroke;
+  stroke-width: 12px;
+}
+.topology-line .topology-halo {
+  stroke: var(--accent);
+  stroke-width: 10px;
+  vector-effect: non-scaling-stroke;
+  opacity: 0;
+}
+.topology-line[data-editing] .topology-halo {
+  opacity: 0.18;
+}
+/* Hover and search add a halo without obscuring the chosen color or dash pattern. */
+.react-flow__edge.topology-lit .topology-halo {
+  opacity: 0.12;
+}
+.react-flow__edge:hover .topology-halo {
+  opacity: 0.25;
+}
+.line-panel button { cursor: pointer; }
+
+.rw-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.rw-select:hover, .rw-select:focus-visible { border-color: var(--accent); }

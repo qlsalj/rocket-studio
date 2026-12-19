@@ -1,0 +1,58 @@
+name: Ubuntu desktop smoke
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/linux-smoke.yml'
+      - 'src-tauri/src/commands/secrets*'
+      - 'src-tauri/src/commands/secrets/**'
+      - 'src/ui/CredentialStorage.tsx'
+      - 'scripts/linux-smoke.*'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ubuntu-smoke-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  webkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - name: Install WebKitGTK, GNOME Shell and isolated desktop tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev \
+            libssl-dev pkg-config webkit2gtk-driver xvfb xauth dbus-x11 gnome-keyring \
+            gnome-shell libsecret-tools fonts-noto-cjk imagemagick xdotool
+      - name: Build a local desktop application
+        run: |
+          npm ci
+          npm run web:build > /tmp/web-build.log
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+      - name: Exercise subscriptions with and without Secret Service
+        run: bash scripts/linux-smoke.sh
+      # Keep only the synthetic TestAir session as evidence. No repository write token.
+      - name: Collect screenshots from the disposable test profiles
+        if: always() && github.head_ref == 'codex/linux-desktop'
+        run: |
+          shopt -s nullglob
+          for png in smoke-shots/*.png; do
+            echo "::group::$(basename "$png")"
+            sha256sum "$png"
+            base64 -w 3000 "$png" | sed 's/^/TEST_IMAGE /'
+            echo "::endgroup::"
+          done

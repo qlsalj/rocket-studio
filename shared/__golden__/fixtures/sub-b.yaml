@@ -1,0 +1,13 @@
+proxies:
+  - name: "US 专线 A1"
+    type: trojan
+    server: "us01.node.example.net"
+    port: 443
+    password: "dummy-password-b1"
+    sni: "us01.node.example.net"
+  - name: "US 普通 A2"
+    type: trojan
+    server: "us02.node.example.net"
+    port: 443
+    password: "dummy-password-b2"
+    sni: "us02.node.example.net"

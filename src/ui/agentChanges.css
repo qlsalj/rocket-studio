@@ -1,0 +1,59 @@
+.agent-review {
+  display: flex;
+  justify-content: center;
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  align-items: flex-start;
+  container-type: size;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.agent-review-box {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  max-height: 40cqh;
+  min-width: 0;
+  max-width: min(100%, 760px);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  color: var(--text-primary);
+}
+.agent-review-bar, .agent-review-by, .agent-review button, .agent-review footer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.agent-review-bar { flex: none; padding: 6px 8px 6px 14px; gap: 9px; flex-wrap: wrap; }
+.agent-review-by, .agent-review button { color: var(--accent); font-weight: 550; }
+.agent-review-count, .agent-review-list span { font-size: 12px; color: var(--text-muted); }
+.agent-review strong { flex: 1; min-width: 120px; overflow-wrap: anywhere; text-align: left; }
+.agent-review button { font-size: 12px; padding: 5px 6px; border-radius: 6px; }
+.agent-review button:hover { background: var(--accent-soft); }
+.agent-review button svg { width: 14px; height: 14px; }
+.agent-review-details, .agent-review-list {
+  border-top: 1px solid var(--border-subtle);
+  overscroll-behavior: contain;
+  overflow: auto;
+  padding: 10px 16px;
+  overflow-wrap: anywhere;
+}
+.agent-review-list button { width: 100%; gap: 16px; color: var(--text-primary); }
+.agent-review ol, .agent-review ul { list-style: decimal; padding: 5px 0 5px 20px; line-height: 1.8; }
+.agent-review li::marker { color: var(--text-muted); }
+.agent-review details { color: var(--text-muted); font-size: 12px; }
+.agent-review summary { cursor: pointer; width: fit-content; color: var(--accent); }
+.agent-review footer { justify-content: end; }
+.agent-review .agent-review-danger, .agent-review [role=alert] { color: var(--danger, #d85652); }
+.agent-spotlight .agent-ring, .agent-spotlight .agent-chip-flash { animation: none !important; opacity: 1; }
+
+/* Leave the floating tools accessible when the inspector narrows the canvas. */
+@container (max-width: 1440px) {
+  .agent-review:has(+ div .topology-tools) .agent-review-box { margin-right: 330px; }
+}
+@container (max-width: 880px) {
+  .agent-review:has(+ div .topology-tools) .agent-review-box { margin: 52px 0 0; }
+}

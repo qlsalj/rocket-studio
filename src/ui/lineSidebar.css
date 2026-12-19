@@ -1,0 +1,38 @@
+.line-sidebar {
+  flex: 0 0 260px;
+  width: 260px;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.line-sidebar section + section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.line-sidebar header, .line-sidebar header button, .ls-row, .ls-item, .ls-all { display: flex; align-items: center; }
+.line-sidebar header { gap: 2px; padding: 0 4px 4px 9px; }
+.line-sidebar h2 { margin-right: auto; font-weight: 600; font-size: 12px; color: var(--text-muted); }
+.line-sidebar button { cursor: pointer; }
+.line-sidebar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.line-sidebar header button { justify-content: center; color: var(--text-muted); width: 26px; height: 26px; border-radius: 7px; }
+.ls-row { border-radius: 8px; margin: 2px 0; }
+.line-sidebar header button:hover, .ls-row:hover, .ls-all:hover { color: var(--text-primary); background: var(--bg-subtle); }
+.ls-row[data-active="true"] { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.ls-item { flex: 1; gap: 10px; min-width: 0; border-radius: 8px; padding: 7px 9px; text-align: left; }
+.ls-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line-teal,#21a799); }
+.ls-dot[data-kind="policy"] { background: var(--line-purple,#9474e7); }
+.ls-dot[data-kind="builtin"] { background: var(--accent); }
+.ls-item svg { color: var(--text-muted); flex: none; }
+.ls-copy { min-width: 0; }
+.ls-copy strong, .ls-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.ls-copy small.ls-notice { white-space: normal; overflow-wrap: anywhere; }
+.ls-copy strong { font-weight: 550; }
+.ls-copy small { color: var(--text-muted); margin-top: 2px; font-size: 12px; }
+.ls-default { border-radius: 6px; padding: 2px 7px; flex: none; font-size: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); margin-right: 9px; }
+.ls-default:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.ls-all { color: var(--text-muted); gap: 6px; padding: 7px; border-radius: 8px; font-size: 12px; width: 100%; }
+.ls-all span { font-variant-numeric: tabular-nums; }
+.ls-empty { padding: 6px 9px; font-size: 12px; color: var(--accent); }
