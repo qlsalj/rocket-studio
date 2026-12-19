@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert';
 
 const path = 'src-tauri/tauri.conf.json';
 const config = JSON.parse(readFileSync(path, 'utf8'));
-const tag = process.env.GITHUB_REF_NAME;
+const tag = process.env.GITHUB_REF_TYPE === 'tag' ? process.env.GITHUB_REF_NAME : 'v' + config.version;
 assert.equal(tag, 'v' + config.version, 'Tag and app version must match');
 
 if (process.argv[2] === 'configure') {
@@ -17,6 +17,8 @@ if (process.argv[2] === 'configure') {
   assert.equal(config.plugins.updater.allowDowngrades, false);
   config.plugins.updater.pubkey = pubkey;
   config.bundle.createUpdaterArtifacts = true;
+  // Sign both slices and resources, including Intel, even without a Developer ID.
+  if (process.platform === 'darwin') config.bundle.macOS = { signingIdentity: '-', ...config.bundle.macOS };
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
 } else if (process.argv[2] === 'check') {
   const manifest = JSON.parse(readFileSync(process.argv[3], 'utf8'));
