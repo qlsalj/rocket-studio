@@ -7,41 +7,105 @@ $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wai
 if ($setup.ExitCode) { throw "Setup failed ($($setup.ExitCode))" }
 $exe = Get-Item "$target/rocket-studio.exe"
 Write-Host "Installed Rocket Studio $($exe.VersionInfo.ProductVersion)"
-$env:NODE_PATH = "$env:RUNNER_TEMP/driver/node_modules"
-$launch = [System.Diagnostics.ProcessStartInfo]::new($exe.FullName)
-$launch.UseShellExecute = $false
-$launch.Environment['WEBVIEW2_USER_DATA_FOLDER'] = "$env:RUNNER_TEMP/rocket-profile"
-$launch.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=19295 --disable-gpu'
-# Scope WebView2 automation to this process name on the ephemeral runner.
-$key = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-New-Item $key -Force | Out-Null
-New-ItemProperty -Path $key -Name $exe.Name -PropertyType String -Value '--remote-debugging-port=19295 --disable-gpu' | Out-Null
-$app = [System.Diagnostics.Process]::Start($launch)
-try {
-  Start-Sleep -Seconds 10
-  $app.Refresh()
-  if ($app.HasExited) { throw "Rocket Studio exited with code $($app.ExitCode)" }
-  Write-Host "App responding: $($app.Responding), main window: $($app.MainWindowHandle)"
-  Write-Host "Title: $($app.MainWindowTitle)"
-  $views = @(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue)
-  Write-Host "WebView2 processes: $($views.Count)"
-  Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
-    ForEach-Object {
-      $flags = [regex]::Matches($_.CommandLine, '--[a-z-]+(=([0-9]+|renderer|crashpad-handler|gpu-process|utility))?').Value
-      Write-Host "PID $($_.ProcessId) parent $($_.ParentProcessId) $flags"
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class Capture {
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+}
+'@
+New-Item -ItemType Directory -Force smoke-shots | Out-Null
+function Find-Control([string]$pattern, [string]$type = '', [int]$seconds = 15) {
+  $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+  do {
+    if ($app.HasExited) { throw "App exited ($($app.ExitCode))" }
+    $items = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($item in $items) {
+      if ($item.Current.Name -match $pattern -and (!$type -or $item.Current.ControlType.ProgrammaticName -eq "ControlType.$type")) { return $item }
     }
-  if (!(Get-NetTCPConnection -LocalPort 19295 -ErrorAction SilentlyContinue)) {
-    Add-Type -AssemblyName UIAutomationClient
-    $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-    $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 18 |
-      ForEach-Object { Write-Host $_.Current.Name }
+    Start-Sleep -Milliseconds 300
+  } while ([DateTime]::UtcNow -lt $deadline)
+  $items | Select-Object -First 50 | ForEach-Object { Write-Host $_.Current.ControlType.ProgrammaticName $_.Current.Name }
+  throw "Control missing: $pattern ($type)"
+}
+function Invoke-Control([string]$pattern, [string]$type = 'Button') {
+  $element = Find-Control $pattern $type
+  foreach ($name in 'Invoke','SelectionItem','Toggle') {
+    $patternId = [System.Windows.Automation.AutomationPattern]::LookupById(@{Invoke=10000;SelectionItem=10010;Toggle=10015}[$name])
+    $action = $null
+    if ($element.TryGetCurrentPattern($patternId, [ref]$action)) {
+      switch ($name) {
+        Invoke { $action.Invoke() }
+        SelectionItem { $action.Select() }
+        Toggle { $action.Toggle() }
+      }
+      Start-Sleep -Milliseconds 500
+      return
+    }
   }
+  throw "Cannot activate $pattern"
+}
+function Set-Control([string]$pattern, [string]$value, [string]$type = 'Edit') {
+  $element = Find-Control $pattern $type
+  $element.SetFocus()
+  $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+  Start-Sleep -Milliseconds 500
+}
+function Save-Window([string]$name) {
+  $rect = $window.Current.BoundingRectangle
+  $bitmap = [System.Drawing.Bitmap]::new([int]$rect.Width, [int]$rect.Height)
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $dc = $graphics.GetHdc()
+  try { $ok = [Capture]::PrintWindow($app.MainWindowHandle, $dc, 2) }
+  finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
+  if (!$ok) { throw 'Window capture failed' }
+  $bitmap.Save("$pwd/smoke-shots/$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+  $bitmap.Dispose()
+  Write-Host "Rendered $name"
+}
+$app = Start-Process $exe.FullName -PassThru
+try {
+  if (!$app.WaitForInputIdle(30000)) { throw 'No application window' }
+  $app.Refresh()
+  $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+  Invoke-Control '^导入配置'
+  Invoke-Control '^粘贴文本'
+  Set-Control '.*' @'
+[General]
+dns-server = system
+[Proxy Group]
+DemoExit = select,DIRECT,REJECT
+[Rule]
+DOMAIN,media.example.invalid,DemoExit
+DOMAIN,ads.example.invalid,REJECT
+FINAL,DIRECT
+'@
+  Invoke-Control '识别并导入'
+  $next = Find-Control '^(导入并开始编辑|拓扑)$'
+  if ($next.Current.Name -eq '导入并开始编辑') { Invoke-Control '导入并开始编辑' }
+  Invoke-Control '^分流$' TabItem
+  $null = Find-Control 'media.example.invalid'
+  Save-Window '01-routes'
+  Invoke-Control '^拓扑$' TabItem
+  $null = Find-Control 'DemoExit'
+  Start-Sleep -Seconds 1
+  Save-Window '02-topology'
+  Invoke-Control '^命令面板'
+  Set-Control '搜索命令|命令面板' 'Agent 接入' ComboBox
+  Invoke-Control '^Agent 接入' ListItem
+  Invoke-Control '^允许 Agent 访问当前项目' ''
+  $null = Find-Control '运行中 ·'
   node scripts/windows-smoke.cjs
-  if ($LASTEXITCODE -or $app.HasExited) { throw 'WebView smoke failed or the process exited' }
+  if ($LASTEXITCODE) { throw 'MCP validation failed' }
+  Invoke-Control '^允许 Agent 访问当前项目' ''
+  Invoke-Control '^关闭$'
+  Invoke-Control '^导出$'
+  $null = Find-Control '关闭导出对话框'
+  Save-Window '03-export'
   $core = Get-ChildItem core -Recurse -Filter 'mihomo*.exe' | Select-Object -First 1
   & $core.FullName -t -d "$env:RUNNER_TEMP" -f "$env:RUNNER_TEMP/smoke.yaml"
-  if ($LASTEXITCODE) { throw 'Invalid Mihomo export' }
+  if ($LASTEXITCODE -or $app.HasExited) { throw 'Invalid export or application crash' }
 } finally {
-  Remove-ItemProperty -Path $key -Name $exe.Name
   if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
 }

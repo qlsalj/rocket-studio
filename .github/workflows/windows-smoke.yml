@@ -33,10 +33,8 @@ jobs:
           New-Item -ItemType Directory packages
           curl.exe --retry 3 -fsSL https://github.com/qlsalj/rocket-studio/releases/download/v0.1.3/Rocket.Studio_0.1.3_x64-setup.exe -o packages/rocket-setup.exe
           if ((Get-FileHash packages/rocket-setup.exe).Hash -ne '5d5ff69674be3686d378941ce39c0582669a6764cd87bfe8c3f2bd452da4e1d2') { throw 'Installer mismatch' }
-      - name: Prepare WebView2 driver and pinned Mihomo
+      - name: Prepare pinned Mihomo
         run: |
-          npm install --prefix "$env:RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
-          if ($LASTEXITCODE) { throw 'Driver setup failed' }
           curl.exe --retry 3 -fsSL https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-compatible-v1.19.35.zip -o core.zip
           if ((Get-FileHash core.zip).Hash -ne 'ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a') { throw 'Core mismatch' }
           Expand-Archive core.zip core
