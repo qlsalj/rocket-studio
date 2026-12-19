@@ -52,9 +52,12 @@ async function run() {
   let browser;
   for (let i = 0; i < 60 && !browser; ++i) {
     await sleep(500);
-    browser = await chromium.connectOverCDP('http://127.0.0.1:19295', { timeout: 3000 }).catch(() => null);
+    browser = await chromium.connectOverCDP('http://127.0.0.1:19295', { timeout: 3000 }).catch(error => {
+      if (i === 59) console.error(error.message.split('\n')[0]);
+      return null;
+    });
   }
-  assert(browser, 'WebView2 did not start');
+  assert(browser, 'Unable to attach to WebView2');
   const context = browser.contexts()[0];
   const page = context.pages()[0] || await context.waitForEvent('page');
   const errors = [];

@@ -12,6 +12,12 @@ $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP/rocket-profile"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=19295 --remote-debugging-address=127.0.0.1'
 $app = Start-Process $exe.FullName -PassThru
 try {
+  Start-Sleep -Seconds 4
+  $app.Refresh()
+  if ($app.HasExited) { throw "Rocket Studio exited with code $($app.ExitCode)" }
+  Write-Host "App responding: $($app.Responding), main window: $($app.MainWindowHandle)"
+  Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id,ProductVersion
+  Get-NetTCPConnection -LocalPort 19295 -ErrorAction SilentlyContinue | Select-Object LocalAddress,State
   node scripts/windows-smoke.cjs
   if ($LASTEXITCODE -or $app.HasExited) { throw 'WebView smoke failed or the process exited' }
   $core = Get-ChildItem core -Recurse -Filter 'mihomo*.exe' | Select-Object -First 1
