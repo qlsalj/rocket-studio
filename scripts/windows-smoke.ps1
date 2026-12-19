@@ -20,19 +20,28 @@ function Find-Control([string]$pattern, [string]$type = '', [int]$seconds = 15) 
   $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
   do {
     if ($app.HasExited) { throw "App exited ($($app.ExitCode))" }
+    $app.Refresh()
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     $items = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($item in $items) {
       if ($item.Current.Name -match $pattern -and (!$type -or $item.Current.ControlType.ProgrammaticName -eq "ControlType.$type")) { return $item }
     }
     Start-Sleep -Milliseconds 300
   } while ([DateTime]::UtcNow -lt $deadline)
+  Write-Host "Controls found $($items.Count)"
   $items | Select-Object -First 50 | ForEach-Object { Write-Host $_.Current.ControlType.ProgrammaticName $_.Current.Name }
   throw "Control missing: $pattern ($type)"
 }
 function Invoke-Control([string]$pattern, [string]$type = 'Button') {
+  Write-Host "Looking for $pattern"
   $element = Find-Control $pattern $type
+  $patterns = @{
+    Invoke = [System.Windows.Automation.InvokePattern]::Pattern
+    SelectionItem = [System.Windows.Automation.SelectionItemPattern]::Pattern
+    Toggle = [System.Windows.Automation.TogglePattern]::Pattern
+  }
   foreach ($name in 'Invoke','SelectionItem','Toggle') {
-    $patternId = [System.Windows.Automation.AutomationPattern]::LookupById(@{Invoke=10000;SelectionItem=10010;Toggle=10015}[$name])
+    $patternId = $patterns[$name]
     $action = $null
     if ($element.TryGetCurrentPattern($patternId, [ref]$action)) {
       switch ($name) {
@@ -47,6 +56,7 @@ function Invoke-Control([string]$pattern, [string]$type = 'Button') {
   throw "Cannot activate $pattern"
 }
 function Set-Control([string]$pattern, [string]$value, [string]$type = 'Edit') {
+  Write-Host "Looking for $pattern"
   $element = Find-Control $pattern $type
   $element.SetFocus()
   $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)
@@ -67,7 +77,9 @@ function Save-Window([string]$name) {
 $app = Start-Process $exe.FullName -PassThru
 try {
   if (!$app.WaitForInputIdle(30000)) { throw 'No application window' }
+  Start-Sleep -Seconds 10
   $app.Refresh()
+  Write-Host "Title $($app.MainWindowTitle) window $($app.MainWindowHandle)"
   $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
   Invoke-Control '^导入配置'
   Invoke-Control '^粘贴文本'
