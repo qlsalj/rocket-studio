@@ -1814,6 +1814,7 @@ const RocketStudioApp: React.FC = () => {
           />
 
           <ExportModal
+            ruleSetCache={ruleSetCache}
             open={exportOpen}
             onClose={() => setExportOpen(false)}
             project={project}

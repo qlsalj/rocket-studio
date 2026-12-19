@@ -645,7 +645,7 @@ export function validateProject(
       issues.push({
         severity: 'info',
         code: 'RULESET_NO_TARGET_URL',
-        message: `规则集「${rs.name}」没有 Mihomo 专用链接。导出时将使用小火箭的 .list 文件，部分规则可能不兼容。`,
+        message: `规则集「${rs.name}」没有 Mihomo 专用链接。请先下载这份名单，导出时会检查规则是否兼容。`,
         ref,
         target: 'mihomo',
       });

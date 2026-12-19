@@ -1715,7 +1715,7 @@ const CONFIG_TOOLS: ToolDef[] = [
       // Sections carried over from an imported config can hold credentials ([MITM] ca-p12 and
       // ca-passphrase, an external-controller secret); the agent sees them redacted.
       const project = { ...ctx.project, passthrough: redactPassthroughForAgent(ctx.project.passthrough) };
-      const out = target === 'mihomo' ? compileMihomo(project, placeholders) : compileShadowrocket(project, placeholders);
+      const out = target === 'mihomo' ? compileMihomo(project, placeholders, { ruleSetCache: ctx.cache }) : compileShadowrocket(project, placeholders);
       // The rocket-studio-meta header embeds the project (manual nodes' servers and ports
       // included), which agents are not shown: drop it from what the tool returns.
       const text = maskExportString(stripMetaHeader('conf' in out ? out.conf : out.yaml));
