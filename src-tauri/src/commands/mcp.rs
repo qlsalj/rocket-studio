@@ -5,6 +5,8 @@
 //! the open project and its undo history, and the window's answer goes back to the agent.
 //! `rocket-studio mcp` is a stdio bridge for clients that launch servers as processes: it reads the
 //! port and token from `mcp.json` in the app data folder and forwards each line to the endpoint.
+//! Clients start the bridge whenever they start, so while the app is closed the bridge answers the
+//! handshake and tool list itself; only an actual tool call asks the user to open the app.
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -43,6 +45,10 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
 const BRIDGE_WATCH_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+/// The handshake must not wait for a stuck window: clients give up on slow servers.
+const BRIDGE_STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Same list as `SUPPORTED_PROTOCOL_VERSIONS` in shared/mcp/protocol.ts, newest first.
+const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 pub const REQUEST_EVENT: &str = "mcp://request";
 const TOOLS_VERSION_HEADER: &str = "x-rocket-tools-version";
 const TOOLS_LIST_CHANGED_NOTIFICATION: &str =
@@ -158,13 +164,16 @@ fn read_config() -> Option<McpConfigFile> {
 }
 
 fn write_config_to(path: &Path, cfg: &McpConfigFile) -> Result<(), AppError> {
+    let text =
+        serde_json::to_string_pretty(cfg).map_err(|e| AppError::new("MCP_CONFIG", e.to_string()))?;
+    write_private_atomic(path, &text)
+}
+
+fn write_private_atomic(path: &Path, text: &str) -> Result<(), AppError> {
     let parent = path
         .parent()
         .ok_or_else(|| AppError::new("MCP_CONFIG", "MCP 配置路径无效"))?;
     fs::create_dir_all(parent).map_err(|e| AppError::new("MCP_CONFIG", e.to_string()))?;
-
-    let text =
-        serde_json::to_string_pretty(cfg).map_err(|e| AppError::new("MCP_CONFIG", e.to_string()))?;
 
     let mut rand_bytes = [0u8; 8];
     rand::rngs::OsRng.fill_bytes(&mut rand_bytes);
@@ -277,7 +286,7 @@ fn rpc_error(id: &serde_json::Value, message: &str) -> String {
     serde_json::json!({
         "jsonrpc": "2.0",
         "id": id,
-        "error": { "code": -32603, "message": message }
+        "error": { "code": INTERNAL_ERROR_CODE, "message": message }
     })
     .to_string()
 }
@@ -773,11 +782,14 @@ pub fn mcp_set_tools_version(state: State<'_, McpState>, version: String) {
 
 const NOT_RUNNING: &str = "请打开 Rocket Studio，在 ⌘K（Windows / Linux 为 Ctrl+K）中打开『Agent 接入』，开启『允许 Agent 访问当前项目』后重试。";
 
+const BRIDGE_ERROR_CODE: i64 = -32000;
+const INTERNAL_ERROR_CODE: i64 = -32603;
+
 fn bridge_error(id: &serde_json::Value, message: &str) -> String {
     serde_json::json!({
         "jsonrpc": "2.0",
         "id": id,
-        "error": { "code": -32000, "message": message }
+        "error": { "code": BRIDGE_ERROR_CODE, "message": message }
     })
     .to_string()
 }
@@ -799,6 +811,8 @@ async fn read_bounded_reqwest_text(mut resp: reqwest::Response, max_bytes: usize
 #[derive(Default)]
 struct BridgeVersionTracker {
     last: Mutex<Option<String>>,
+    /// Set when the client was given a fallback list, so an open watcher checks the app again.
+    recheck: tokio::sync::Notify,
 }
 
 impl BridgeVersionTracker {
@@ -832,6 +846,166 @@ impl BridgeVersionTracker {
         if let Ok(mut guard) = self.last.lock() {
             *guard = Some(trimmed.to_string());
         }
+    }
+
+    fn current(&self) -> Option<String> {
+        self.last.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// The client now holds the cached tool list of `version` (`None`: an empty list), so
+    /// reaching an app with any other version must trigger `list_changed`.
+    fn served_offline(&self, version: Option<&str>) {
+        self.mark_seen(version.unwrap_or(NO_TOOLS_VERSION));
+        self.recheck.notify_one();
+    }
+}
+
+/// Never equals a real tools version (a hex digest).
+const NO_TOOLS_VERSION: &str = "offline";
+
+/// What the app last told clients, kept so the bridge can answer them while the app is closed.
+/// Holds only the static tool catalog and instructions, nothing from the user's project.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct BridgeCache {
+    instructions: Option<String>,
+    tools_version: Option<String>,
+    tools: Vec<serde_json::Value>,
+}
+
+static BRIDGE_CACHE_LOCK: Mutex<()> = Mutex::new(());
+
+fn read_bridge_cache(path: Option<&Path>) -> BridgeCache {
+    path.and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Best effort: without the cache the client only sees the tools later.
+fn update_bridge_cache(path: Option<&Path>, change: impl FnOnce(&mut BridgeCache)) {
+    let Some(path) = path else { return };
+    let Ok(_guard) = BRIDGE_CACHE_LOCK.lock() else { return };
+    let before = read_bridge_cache(Some(path));
+    let mut after = before.clone();
+    change(&mut after);
+    if after != before {
+        if let Ok(text) = serde_json::to_string(&after) {
+            let _ = write_private_atomic(path, &text);
+        }
+    }
+}
+
+const OFFLINE_INSTRUCTIONS: &str = "Rocket Studio edits a proxy routing config for the project open in its desktop app. The app was not reachable at startup, so its tools may be missing. Ask the user to open Rocket Studio and turn on 『Agent 接入』 (Ctrl+K or ⌘K); the tool list then updates.";
+
+fn offline_initialize(params: Option<&serde_json::Value>, cache: &BridgeCache) -> serde_json::Value {
+    let asked = params
+        .and_then(|p| p.get("protocolVersion"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let version = SUPPORTED_PROTOCOL_VERSIONS
+        .into_iter()
+        .find(|v| *v == asked)
+        .unwrap_or(SUPPORTED_PROTOCOL_VERSIONS[0]);
+    serde_json::json!({
+        "protocolVersion": version,
+        "capabilities": { "tools": { "listChanged": true } },
+        "serverInfo": {
+            "name": "rocket-studio",
+            "title": "Rocket Studio",
+            "version": env!("CARGO_PKG_VERSION")
+        },
+        "instructions": cache.instructions.as_deref().unwrap_or(OFFLINE_INSTRUCTIONS)
+    })
+}
+
+/// Answer one client message: from the app when it is reachable, otherwise from the bridge itself
+/// for the messages a client sends on startup.
+async fn answer_client(
+    client: &reqwest::Client,
+    cfg: Option<&McpConfigFile>,
+    line: &str,
+    tracker: &BridgeVersionTracker,
+    cache_path: Option<&Path>,
+) -> (Option<String>, bool) {
+    let request = serde_json::from_str::<serde_json::Value>(line).ok();
+    let id = request.as_ref().and_then(|r| r.get("id"));
+    let method = request
+        .as_ref()
+        .and_then(|r| r.get("method"))
+        .and_then(|m| m.as_str())
+        .unwrap_or_default();
+    let forwarded = forward_with_config_and_tracker(client, cfg, line, Some(tracker));
+    let Some(id) = id else {
+        return forwarded.await;
+    };
+    let respond = |result: serde_json::Value| {
+        Some(serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string())
+    };
+
+    if method == "tools/call" {
+        let (answer, changed) = forwarded.await;
+        // Bridge errors (app closed, token reset, …) go to the agent as the tool's own answer.
+        let message = answer
+            .as_deref()
+            .and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok())
+            .filter(|a| a["error"]["code"] == BRIDGE_ERROR_CODE)
+            .and_then(|a| a["error"]["message"].as_str().map(str::to_string));
+        return match message {
+            Some(text) => (
+                respond(serde_json::json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": true
+                })),
+                changed,
+            ),
+            None => (answer, changed),
+        };
+    }
+    if !matches!(method, "initialize" | "ping" | "tools/list") {
+        return forwarded.await;
+    }
+
+    let (answer, changed) = tokio::time::timeout(BRIDGE_STARTUP_TIMEOUT, forwarded)
+        .await
+        .unwrap_or((None, false));
+    let parsed = answer
+        .as_deref()
+        .and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok());
+    if let Some(parsed) = parsed {
+        if let Some(result) = parsed.get("result") {
+            if method == "initialize" {
+                if let Some(text) = result["instructions"].as_str() {
+                    update_bridge_cache(cache_path, |c| c.instructions = Some(text.to_string()));
+                }
+            } else if method == "tools/list" {
+                if let Some(tools) = result["tools"].as_array() {
+                    update_bridge_cache(cache_path, |c| {
+                        c.tools = tools.clone();
+                        c.tools_version = tracker.current();
+                    });
+                }
+            }
+            return (answer, changed);
+        }
+        // The app understood the request and refused it: that is the client's answer.
+        let code = &parsed["error"]["code"];
+        if *code != BRIDGE_ERROR_CODE && *code != INTERNAL_ERROR_CODE {
+            return (answer, changed);
+        }
+    }
+
+    match method {
+        "initialize" => {
+            let params = request.as_ref().and_then(|r| r.get("params"));
+            (respond(offline_initialize(params, &read_bridge_cache(cache_path))), changed)
+        }
+        "tools/list" => {
+            let cache = read_bridge_cache(cache_path);
+            tracker.served_offline(cache.tools_version.as_deref());
+            // The list just sent supersedes any change noticed on the way.
+            (respond(serde_json::json!({ "tools": cache.tools })), false)
+        }
+        _ => (respond(serde_json::json!({})), changed),
     }
 }
 
@@ -937,20 +1111,22 @@ async fn forward(
     tracker: &BridgeVersionTracker,
 ) -> (Option<String>, bool) {
     let cfg = read_config();
-    forward_with_config_and_tracker(client, cfg.as_ref(), line, Some(tracker)).await
+    let cache_path = data_dir().map(|d| d.join("mcp-bridge-cache.json"));
+    answer_client(client, cfg.as_ref(), line, tracker, cache_path.as_deref()).await
 }
 
 async fn watch_notifications<W: tokio::io::AsyncWrite + Unpin + Send + 'static>(
     client: reqwest::Client,
     stdout: Arc<tokio::sync::Mutex<W>>,
     tracker: Arc<BridgeVersionTracker>,
+    load_config: impl Fn() -> Option<McpConfigFile>,
     mut stop_rx: watch::Receiver<bool>,
 ) {
     loop {
         if *stop_rx.borrow() {
             return;
         }
-        let cfg = read_config().filter(|c| c.port != 0);
+        let cfg = load_config().filter(|c| c.port != 0);
         if let Some(cfg) = cfg {
             let req = client
                 .get(format!("http://127.0.0.1:{}/mcp", cfg.port))
@@ -978,6 +1154,16 @@ async fn watch_notifications<W: tokio::io::AsyncWrite + Unpin + Send + 'static>(
                     loop {
                         let next_chunk = tokio::select! {
                             _ = stop_rx.changed() => return,
+                            _ = tracker.recheck.notified() => {
+                                // The app is up but its window did not answer in time. Wait until it
+                                // does, then reconnect, which compares the tool versions again.
+                                let ping = r#"{"jsonrpc":"2.0","id":0,"method":"ping"}"#;
+                                tokio::select! {
+                                    _ = stop_rx.changed() => return,
+                                    _ = forward_with_config_and_tracker(&client, Some(&cfg), ping, None) => {}
+                                }
+                                break;
+                            }
                             c = r.chunk() => c,
                         };
                         match next_chunk {
@@ -1132,6 +1318,7 @@ pub fn run_bridge() {
             watch_client,
             Arc::clone(&stdout),
             Arc::clone(&tracker),
+            read_config,
             stop_rx,
         ));
 
@@ -1456,6 +1643,191 @@ mod tests {
             parsed["error"]["message"],
             "请打开 Rocket Studio，在 ⌘K（Windows / Linux 为 Ctrl+K）中打开『Agent 接入』，开启『允许 Agent 访问当前项目』后重试。"
         );
+    }
+
+    fn temp_cache() -> PathBuf {
+        let mut r = [0u8; 8];
+        rand::rngs::OsRng.fill_bytes(&mut r);
+        let hex: String = r.iter().map(|b| format!("{b:02x}")).collect();
+        std::env::temp_dir()
+            .join(format!("rocket-studio-bridge-test-{hex}"))
+            .join("mcp-bridge-cache.json")
+    }
+
+    /// A stand-in for the running app: answers every POST with `result` or `error`.
+    async fn fake_app(version: &'static str, reply: serde_json::Value) -> McpConfigFile {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = Router::new().fallback(move |req: Request| {
+            let reply = reply.clone();
+            async move {
+                let bytes = to_bytes(req.into_body(), MAX_BODY).await.unwrap();
+                let asked: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                let mut body = reply;
+                body["jsonrpc"] = "2.0".into();
+                body["id"] = asked["id"].clone();
+                attach_tools_version(
+                    json_body(StatusCode::OK, body.to_string()),
+                    &Mutex::new(version.to_string()),
+                )
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        McpConfigFile { port, token: "t".into() }
+    }
+
+    async fn ask(
+        cfg: Option<&McpConfigFile>,
+        line: &str,
+        tracker: &BridgeVersionTracker,
+        cache: &Path,
+    ) -> (serde_json::Value, bool) {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (answer, changed) = answer_client(&client, cfg, line, tracker, Some(cache)).await;
+        (serde_json::from_str(&answer.unwrap()).unwrap(), changed)
+    }
+
+    const INIT: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#;
+    const LIST: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    const CALL: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_overview"}}"#;
+
+    #[tokio::test]
+    async fn bridge_connects_while_studio_is_closed() {
+        let cache = temp_cache();
+        let tracker = BridgeVersionTracker::default();
+        // Never enabled, switched off, and a stale port left behind by a crash.
+        let off = McpConfigFile { port: 0, token: "t".into() };
+        let closed = {
+            let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            McpConfigFile { port: l.local_addr().unwrap().port(), token: "t".into() }
+        };
+        for cfg in [None, Some(&off), Some(&closed)] {
+            let (init, _) = ask(cfg, INIT, &tracker, &cache).await;
+            assert_eq!(init["id"], 0);
+            assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+            assert_eq!(init["result"]["capabilities"]["tools"]["listChanged"], true);
+            assert_eq!(init["result"]["serverInfo"]["name"], "rocket-studio");
+
+            let ping = r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#;
+            assert_eq!(ask(cfg, ping, &tracker, &cache).await.0["result"], serde_json::json!({}));
+            let (list, _) = ask(cfg, LIST, &tracker, &cache).await;
+            assert_eq!(list["result"]["tools"], serde_json::json!([]));
+
+            let (call, _) = ask(cfg, CALL, &tracker, &cache).await;
+            assert_eq!(call["result"]["isError"], true);
+            assert_eq!(call["result"]["content"][0]["text"], NOT_RUNNING);
+        }
+
+        // Opening the app afterwards announces its tools, once.
+        assert!(tracker.observe(Some("v1")));
+        assert!(!tracker.observe(Some("v1")));
+    }
+
+    #[tokio::test]
+    async fn bridge_remembers_the_tool_list_for_the_next_offline_start() {
+        let cache = temp_cache();
+        let tools = serde_json::json!([{ "name": "get_overview" }]);
+        let app = fake_app(
+            "v1",
+            serde_json::json!({ "result": { "tools": tools, "instructions": "from the app" } }),
+        )
+        .await;
+        let online = BridgeVersionTracker::default();
+        ask(Some(&app), INIT, &online, &cache).await;
+        assert_eq!(ask(Some(&app), LIST, &online, &cache).await.0["result"]["tools"], tools);
+
+        let tracker = BridgeVersionTracker::default();
+        let (init, _) = ask(None, INIT, &tracker, &cache).await;
+        assert_eq!(init["result"]["instructions"], "from the app");
+        assert_eq!(ask(None, LIST, &tracker, &cache).await.0["result"]["tools"], tools);
+
+        // Same version: nothing to refresh. An updated app: refresh.
+        assert!(!ask(Some(&app), CALL, &tracker, &cache).await.1);
+        let updated = fake_app("v2", serde_json::json!({ "result": {} })).await;
+        assert!(ask(Some(&updated), CALL, &tracker, &cache).await.1);
+        let _ = fs::remove_dir_all(cache.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn bridge_handshake_survives_an_unusable_window_but_keeps_real_refusals() {
+        let cache = temp_cache();
+        let tracker = BridgeVersionTracker::default();
+        let no_window = fake_app(
+            "v1",
+            serde_json::json!({ "error": { "code": INTERNAL_ERROR_CODE, "message": "no window" } }),
+        )
+        .await;
+        assert!(ask(Some(&no_window), INIT, &tracker, &cache).await.0["result"].is_object());
+
+        let refusing = fake_app(
+            "v1",
+            serde_json::json!({ "error": { "code": -32602, "message": "Invalid params" } }),
+        )
+        .await;
+        let (init, _) = ask(Some(&refusing), INIT, &tracker, &cache).await;
+        assert_eq!(init["error"]["code"], -32602);
+    }
+
+    #[tokio::test]
+    async fn bridge_refreshes_a_fallback_list_once_the_stuck_window_recovers() {
+        // The app's HTTP side is up throughout; its window answers only once `ready` is set.
+        let (ready_tx, ready_rx) = watch::channel(false);
+        let (connected_tx, mut connected_rx) = mpsc::unbounded_channel::<()>();
+        let (notify_tx, _) = broadcast::channel(8);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = Router::new().fallback(move |req: Request| {
+            let (notify_tx, shutdown_rx) = (notify_tx.clone(), shutdown_rx.clone());
+            let (mut ready_rx, connected_tx) = (ready_rx.clone(), connected_tx.clone());
+            async move {
+                let version = Mutex::new("v1".to_string());
+                if req.method() == Method::GET {
+                    let _ = connected_tx.send(());
+                    return build_sse_response(&notify_tx, shutdown_rx, &version);
+                }
+                let _ = ready_rx.wait_for(|r| *r).await;
+                let reply = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "result": {} });
+                attach_tools_version(json_body(StatusCode::OK, reply.to_string()), &version)
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let (out, client_side) = tokio::io::duplex(4096);
+        let mut lines = BufReader::new(client_side).lines();
+        let tracker = Arc::new(BridgeVersionTracker::default());
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let watcher = tokio::spawn(watch_notifications(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            Arc::new(tokio::sync::Mutex::new(out)),
+            Arc::clone(&tracker),
+            move || Some(McpConfigFile { port, token: "t".into() }),
+            stop_rx,
+        ));
+        connected_rx.recv().await.unwrap();
+        while tracker.current().is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        // `tools/list` timed out and the client got an empty list.
+        tracker.served_offline(None);
+        let early = tokio::time::timeout(Duration::from_millis(300), lines.next_line()).await;
+        assert!(early.is_err(), "the window is still stuck");
+
+        ready_tx.send(true).unwrap();
+        let note = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .expect("the client must be told to list the tools again");
+        assert_eq!(note.unwrap().unwrap(), TOOLS_LIST_CHANGED_NOTIFICATION);
+        stop_tx.send(true).unwrap();
+        watcher.await.unwrap();
+    }
+
+    #[test]
+    fn bridge_supports_the_same_protocol_versions_as_the_window() {
+        let ts = include_str!("../../../shared/mcp/protocol.ts");
+        let list = SUPPORTED_PROTOCOL_VERSIONS.map(|v| format!("'{v}'")).join(", ");
+        assert!(ts.contains(&format!("SUPPORTED_PROTOCOL_VERSIONS = [{list}]")));
     }
 
     #[tokio::test]
