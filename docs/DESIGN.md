@@ -1642,7 +1642,7 @@ JSON 的结构：
 - **应用自己是 MCP 服务器**，修改作用在**打开着的项目**上，走同一份撤销历史。应用没开时没有可改的东西，Agent 会得到明确提示，而不是去改磁盘上的文件（那样会和窗口里的状态打架）。
 - **传输**：
   - 应用在 `127.0.0.1` 上提供 Streamable HTTP（`POST /mcp`，只返回 JSON，不开 SSE 流），默认端口 47830，被占用时换随机端口。
-  - `rocket-studio mcp` 是 **stdio 桥**：给“按进程启动 MCP 服务器”的客户端（Claude Code、Codex、Claude 桌面版）用。它每条消息都从应用数据目录的 `mcp.json` 读端口和令牌，再转发给应用；应用没开或开关关着时，返回 JSON-RPC 错误，提示用户打开 Rocket Studio 并在命令面板中开启「Agent 接入」。
+  - `rocket-studio mcp` 是 **stdio 桥**：给“按进程启动 MCP 服务器”的客户端（Claude Code、Codex、Claude 桌面版）用。它每条消息都从应用数据目录的 `mcp.json` 读端口和令牌，再转发给应用；客户端每次启动都会拉起这个桥，所以应用没开或开关关着时，桥自己应答 `initialize`、`ping` 和 `tools/list`（工具列表和说明取自 `mcp-bridge-cache.json`，是上次连上应用时存下的，不含项目数据；没有缓存就返回空列表），不让客户端报连接失败。只有 `tools/call` 会返回 `isError` 结果，提示用户打开 Rocket Studio 并在命令面板中开启「Agent 接入」。应用打开后，如果工具列表与已给出的不同，桥发送 `notifications/tools/list_changed`。应用开着但窗口卡住时，握手最多等 5 秒，之后同样由桥应答。
 - **流程**：Rust 收到请求 → 发事件给窗口 → 窗口里 `shared/mcp/protocol.ts` 处理（`initialize`、`tools/list`、`tools/call`、`ping`）→ `mcp_respond` 交回 Rust → HTTP 响应。工具全部写在 TS 里，直接复用模型 ops、冲突分析、测试器和编译器。
 - **开关**：按 ⌘K（Windows / Linux 为 Ctrl+K）或点顶栏项目名，在命令面板或项目菜单中选择「Agent 接入」。「允许 Agent 访问当前项目」默认关闭；开启状态记在 localStorage，下次启动自动恢复。面板给出 Claude Code、Codex、Claude 桌面版、HTTP 四种接入写法（路径取当前可执行文件），以及令牌（默认打码，可显示、可重置）。
 
