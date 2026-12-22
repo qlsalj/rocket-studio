@@ -811,6 +811,8 @@ async fn read_bounded_reqwest_text(mut resp: reqwest::Response, max_bytes: usize
 #[derive(Default)]
 struct BridgeVersionTracker {
     last: Mutex<Option<String>>,
+    /// Set when the client was given a fallback list, so an open watcher checks the app again.
+    recheck: tokio::sync::Notify,
 }
 
 impl BridgeVersionTracker {
@@ -854,6 +856,7 @@ impl BridgeVersionTracker {
     /// reaching an app with any other version must trigger `list_changed`.
     fn served_offline(&self, version: Option<&str>) {
         self.mark_seen(version.unwrap_or(NO_TOOLS_VERSION));
+        self.recheck.notify_one();
     }
 }
 
@@ -1116,13 +1119,14 @@ async fn watch_notifications<W: tokio::io::AsyncWrite + Unpin + Send + 'static>(
     client: reqwest::Client,
     stdout: Arc<tokio::sync::Mutex<W>>,
     tracker: Arc<BridgeVersionTracker>,
+    load_config: impl Fn() -> Option<McpConfigFile>,
     mut stop_rx: watch::Receiver<bool>,
 ) {
     loop {
         if *stop_rx.borrow() {
             return;
         }
-        let cfg = read_config().filter(|c| c.port != 0);
+        let cfg = load_config().filter(|c| c.port != 0);
         if let Some(cfg) = cfg {
             let req = client
                 .get(format!("http://127.0.0.1:{}/mcp", cfg.port))
@@ -1150,6 +1154,16 @@ async fn watch_notifications<W: tokio::io::AsyncWrite + Unpin + Send + 'static>(
                     loop {
                         let next_chunk = tokio::select! {
                             _ = stop_rx.changed() => return,
+                            _ = tracker.recheck.notified() => {
+                                // The app is up but its window did not answer in time. Wait until it
+                                // does, then reconnect, which compares the tool versions again.
+                                let ping = r#"{"jsonrpc":"2.0","id":0,"method":"ping"}"#;
+                                tokio::select! {
+                                    _ = stop_rx.changed() => return,
+                                    _ = forward_with_config_and_tracker(&client, Some(&cfg), ping, None) => {}
+                                }
+                                break;
+                            }
                             c = r.chunk() => c,
                         };
                         match next_chunk {
@@ -1304,6 +1318,7 @@ pub fn run_bridge() {
             watch_client,
             Arc::clone(&stdout),
             Arc::clone(&tracker),
+            read_config,
             stop_rx,
         ));
 
@@ -1751,6 +1766,61 @@ mod tests {
         .await;
         let (init, _) = ask(Some(&refusing), INIT, &tracker, &cache).await;
         assert_eq!(init["error"]["code"], -32602);
+    }
+
+    #[tokio::test]
+    async fn bridge_refreshes_a_fallback_list_once_the_stuck_window_recovers() {
+        // The app's HTTP side is up throughout; its window answers only once `ready` is set.
+        let (ready_tx, ready_rx) = watch::channel(false);
+        let (connected_tx, mut connected_rx) = mpsc::unbounded_channel::<()>();
+        let (notify_tx, _) = broadcast::channel(8);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = Router::new().fallback(move |req: Request| {
+            let (notify_tx, shutdown_rx) = (notify_tx.clone(), shutdown_rx.clone());
+            let (mut ready_rx, connected_tx) = (ready_rx.clone(), connected_tx.clone());
+            async move {
+                let version = Mutex::new("v1".to_string());
+                if req.method() == Method::GET {
+                    let _ = connected_tx.send(());
+                    return build_sse_response(&notify_tx, shutdown_rx, &version);
+                }
+                let _ = ready_rx.wait_for(|r| *r).await;
+                let reply = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "result": {} });
+                attach_tools_version(json_body(StatusCode::OK, reply.to_string()), &version)
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let (out, client_side) = tokio::io::duplex(4096);
+        let mut lines = BufReader::new(client_side).lines();
+        let tracker = Arc::new(BridgeVersionTracker::default());
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let watcher = tokio::spawn(watch_notifications(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            Arc::new(tokio::sync::Mutex::new(out)),
+            Arc::clone(&tracker),
+            move || Some(McpConfigFile { port, token: "t".into() }),
+            stop_rx,
+        ));
+        connected_rx.recv().await.unwrap();
+        while tracker.current().is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        // `tools/list` timed out and the client got an empty list.
+        tracker.served_offline(None);
+        let early = tokio::time::timeout(Duration::from_millis(300), lines.next_line()).await;
+        assert!(early.is_err(), "the window is still stuck");
+
+        ready_tx.send(true).unwrap();
+        let note = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .expect("the client must be told to list the tools again");
+        assert_eq!(note.unwrap().unwrap(), TOOLS_LIST_CHANGED_NOTIFICATION);
+        stop_tx.send(true).unwrap();
+        watcher.await.unwrap();
     }
 
     #[test]
